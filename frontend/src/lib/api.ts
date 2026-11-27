@@ -255,6 +255,7 @@ export interface Student {
   integrationReady: boolean;
   status: StudentStatus;
   financialSetup: FinancialSetupStatus;
+  yearBilling?: { enrollmentFeeCount: number; monthlyCount: number };
   overdueDebt: number;
   courseId: number;
   guardianId: number;
@@ -331,6 +332,7 @@ export interface Charge {
   conceptId: number;
   amount: number;
   paidAmount: number;
+  isEnrollmentFee?: boolean;
   dueDate: string;
   status: ChargeStatus;
   notes?: string | null;
@@ -660,6 +662,7 @@ export const guardiansApi = {
 // ─── Students ─────────────────────────────────────────────────
 export type StudentsListParams = {
   courseId?: number;
+  academicYearId?: number;
   /** Hermanos de una familia: alumnos del apoderado indicado. */
   guardianId?: number;
   status?: StudentStatus;
@@ -672,6 +675,7 @@ export const studentsApi = {
   getAll: (params?: StudentsListParams) => {
     const qs = new URLSearchParams();
     if (params?.courseId) qs.set("courseId", params.courseId.toString());
+    if (params?.academicYearId) qs.set("academicYearId", params.academicYearId.toString());
     if (params?.guardianId) qs.set("guardianId", params.guardianId.toString());
     if (params?.status) qs.set("status", params.status);
     if (params?.page) qs.set("page", params.page.toString());
@@ -978,10 +982,23 @@ export type EnrollmentFeePreview = {
 };
 
 export const academicYearsApi = {
-  getAll: () => request<Array<{ id: number; label: string; status: "DRAFT" | "ACTIVE" | "CLOSED" | "ARCHIVED" }>>("/academic-years"),
+  getAll: () => request<Array<{ id: number; label: string; startDate: string; status: "DRAFT" | "ACTIVE" | "CLOSED" | "ARCHIVED" }>>("/academic-years"),
 };
 
+function financialYearQuery(academicYearId?: number) {
+  return academicYearId === undefined ? "" : `?academicYearId=${academicYearId}`;
+}
+
 export const chargesApi = {
+  getEnrollmentFeeDraft: (academicYearId: number) =>
+    request<{ draft: Omit<EnrollmentFeeInput, "academicYearId"> | null }>(
+      `/charges/enrollment-fees/draft/${academicYearId}`,
+    ),
+  saveEnrollmentFeeDraft: (input: EnrollmentFeeInput) =>
+    request<{ draft: Omit<EnrollmentFeeInput, "academicYearId"> }>("/charges/enrollment-fees/draft", {
+      method: "PUT",
+      body: JSON.stringify(input),
+    }),
   previewEnrollmentFees: (data: EnrollmentFeeInput) =>
     request<EnrollmentFeePreview>("/charges/enrollment-fees/preview", {
       method: "POST",
@@ -992,15 +1009,15 @@ export const chargesApi = {
       method: "POST",
       body: JSON.stringify(data),
     }),
-  setupFinancialPlan: (studentId: number, data: SetupFinancialPlanDto) =>
-    request<{ message: string; count: number }>(`/charges/setup/${studentId}`, {
+  setupFinancialPlan: (studentId: number, data: SetupFinancialPlanDto, academicYearId?: number) =>
+    request<{ message: string; count: number }>(`/charges/setup/${studentId}${financialYearQuery(academicYearId)}`, {
       method: "POST",
       body: JSON.stringify(data),
     }),
-  getPlan: (studentId: number) =>
-    request<Charge[]>(`/charges/plan/${studentId}`),
-  updateFinancialPlan: (studentId: number, data: UpdateFinancialPlanDto) =>
-    request<Charge[]>(`/charges/plan/${studentId}`, {
+  getPlan: (studentId: number, academicYearId?: number) =>
+    request<Charge[]>(`/charges/plan/${studentId}${financialYearQuery(academicYearId)}`),
+  updateFinancialPlan: (studentId: number, data: UpdateFinancialPlanDto, academicYearId?: number) =>
+    request<Charge[]>(`/charges/plan/${studentId}${financialYearQuery(academicYearId)}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }),

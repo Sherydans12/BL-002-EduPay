@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 
+import { tenantContext } from '../../core/tenant/tenant.context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AcademicFinancialProjectionConfigService } from './academic-financial-projection-config.service';
 import { AcademicFinancialProjectionWriterService } from './academic-financial-projection-writer.service';
@@ -88,6 +89,87 @@ export class AcademicFinancialProjectionService {
     private readonly config: AcademicFinancialProjectionConfigService,
     private readonly writer: AcademicFinancialProjectionWriterService,
   ) {}
+
+  async enrollmentPaymentStatus(raw: unknown, canonicalTenantId: string) {
+    const ids =
+      typeof raw === 'object' && raw !== null && 'enrollmentIds' in raw
+        ? raw.enrollmentIds
+        : undefined;
+    if (
+      !Array.isArray(ids) ||
+      ids.length < 1 ||
+      ids.length > 100 ||
+      ids.some((id) => typeof id !== 'string' || !UUID.test(id))
+    ) {
+      throw new BadRequestException('Provide between 1 and 100 enrollment UUIDs.');
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        const [observation] = await tx.$queryRaw<Array<{ observedAt: Date }>>`
+          SELECT transaction_timestamp() AS "observedAt"
+        `;
+        const mapping = await tx.tenantCanonicalMapping.findUnique({
+          where: { canonicalTenantId },
+          select: { tenantId: true, tenant: { select: { isActive: true } } },
+        });
+        if (!mapping?.tenant.isActive) {
+          throw new ForbiddenException('An active canonical tenant mapping is required.');
+        }
+
+        const enrollments = await tenantContext.run(
+          { tenantId: mapping.tenantId, isSuperAdmin: false },
+          () => tx.enrollment.findMany({
+          where: {
+            tenantId: mapping.tenantId,
+            canonicalEnrollmentId: { in: ids as string[] },
+            status: 'ACTIVE',
+            student: { tenantId: mapping.tenantId, deletedAt: null },
+          },
+          select: {
+            studentId: true,
+            canonicalEnrollmentId: true,
+            charges: {
+              where: { tenantId: mapping.tenantId, isEnrollmentFee: true },
+              select: {
+                studentId: true,
+                amount: true,
+                paidAmount: true,
+                deletedAt: true,
+                status: true,
+              },
+            },
+          },
+          }),
+        );
+        return {
+          observedAt: observation.observedAt.toISOString(),
+          items: enrollments.map((enrollment) => {
+            const matchingCharges = enrollment.charges.filter(
+              (charge) => charge.studentId === enrollment.studentId,
+            );
+            const current = matchingCharges.filter(
+              (charge) => !charge.deletedAt && charge.status !== 'CANCELLED',
+            );
+            let state: 'PAID' | 'DUE' | 'UNKNOWN' = 'UNKNOWN';
+            if (current.length === 1) {
+              const [charge] = current;
+              state =
+                charge.status === 'PAID' &&
+                charge.amount > 0 &&
+                charge.paidAmount >= charge.amount
+                  ? 'PAID'
+                  : 'DUE';
+            } else if (current.length === 0 && matchingCharges.length) {
+              state = 'DUE';
+            }
+            return { enrollmentId: enrollment.canonicalEnrollmentId, state };
+          }),
+        };
+      },
+      { isolationLevel: 'RepeatableRead' },
+    );
+  }
 
   async consume(
     raw: unknown,

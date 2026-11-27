@@ -163,8 +163,13 @@ export class StudentsController {
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page = 1,
     @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit = 50,
     @Query('guardianId') guardianId?: string,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
   ) {
     assertPageLimit(page, limit);
+    if (academicYearId !== undefined && academicYearId < 1) {
+      throw new BadRequestException('Selecciona un año académico válido.');
+    }
     const parsedCourseId = courseId ? Number(courseId) : undefined;
     let parsedGuardianId: number | undefined;
     if (guardianId !== undefined && guardianId !== '') {
@@ -187,6 +192,7 @@ export class StudentsController {
       trimmed || undefined,
       parsedStatus,
       parsedGuardianId,
+      academicYearId,
     );
   }
 

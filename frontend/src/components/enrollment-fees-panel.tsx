@@ -21,10 +21,13 @@ export function EnrollmentFeesPanel() {
     Awaited<ReturnType<typeof academicYearsApi.getAll>>
   >([]);
   const [concepts, setConcepts] = useState<PaymentConcept[]>([]);
+  const [year, setYear] = useState("");
+  const [concept, setConcept] = useState("");
   const [amount, setAmount] = useState("");
+  const [dueDate, setDueDate] = useState("");
   const [loading, setLoading] = useState(true);
   const [retry, setRetry] = useState(0);
-  const [action, setAction] = useState<"review" | "issue" | null>(null);
+  const [action, setAction] = useState<"load-draft" | "save-draft" | "review" | "issue" | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [preview, setPreview] = useState<{
@@ -72,6 +75,28 @@ export function EnrollmentFeesPanel() {
     if (preview) previewHeading.current?.focus();
   }, [preview]);
 
+  async function selectYear(value: string) {
+    setYear(value);
+    setConcept("");
+    setAmount("");
+    setDueDate("");
+    setError("");
+    if (!value) return;
+    setAction("load-draft");
+    try {
+      const { draft } = await chargesApi.getEnrollmentFeeDraft(Number(value));
+      if (draft) {
+        setConcept(concepts.some(({ id }) => id === draft.conceptId) ? String(draft.conceptId) : "");
+        setAmount(String(draft.amount));
+        setDueDate(draft.dueDate);
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "No se pudo cargar la tarifa guardada.");
+    } finally {
+      setAction(null);
+    }
+  }
+
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
@@ -81,16 +106,22 @@ export function EnrollmentFeesPanel() {
       amount: Number(form.get("amount")),
       dueDate: String(form.get("dueDate") ?? ""),
     };
-    setAction("review");
+    const save = ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)?.value === "draft";
+    setAction(save ? "save-draft" : "review");
     setError("");
     setMessage("");
     setPreview(undefined);
     try {
+      if (save) {
+        await chargesApi.saveEnrollmentFeeDraft(input);
+        setMessage("Tarifa de matrícula guardada. Puedes revisar la emisión cuando el padrón esté listo.");
+        return;
+      }
       const result = await chargesApi.previewEnrollmentFees(input);
       setPreview({ input, result });
     } catch (error) {
       setError(
-        error instanceof Error ? error.message : "No se pudo revisar el cobro.",
+        error instanceof Error ? error.message : "No se pudo guardar o revisar el cobro.",
       );
     } finally {
       setAction(null);
@@ -134,8 +165,7 @@ export function EnrollmentFeesPanel() {
       </h2>
       <div className="space-y-4 px-5 pb-5 pt-2" aria-busy={loading || busy}>
         <p className="text-sm text-[var(--color-text-secondary)]">
-          Selecciona el año y revisa el padrón recibido desde Académico antes de
-          publicar el cobro.
+          Guarda la tarifa de matrícula o revisa el padrón para emitir este cobro.
         </p>
         {error && (
           <p role="alert" className="text-sm text-red-400">
@@ -185,13 +215,15 @@ export function EnrollmentFeesPanel() {
             disabled={loading || busy}
             className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
           >
-            <label className="block text-sm">
-              Año académico
+            <div>
+              <label className="block text-sm" htmlFor="enrollment-fee-year">Año académico</label>
               <NativeSelectField>
                 <select
                   required
+                  id="enrollment-fee-year"
                   name="academicYearId"
-                  defaultValue=""
+                  value={year}
+                  onChange={(event) => void selectYear(event.target.value)}
                   className={fieldClass}
                 >
                   <option value="">Selecciona el año</option>
@@ -203,24 +235,18 @@ export function EnrollmentFeesPanel() {
                   ))}
                 </select>
               </NativeSelectField>
-            </label>
-            <label className="block text-sm">
-              Concepto
+            </div>
+            <div>
+              <label className="block text-sm" htmlFor="enrollment-fee-concept">Concepto</label>
               <NativeSelectField>
                 <select
                   required
+                  id="enrollment-fee-concept"
                   name="conceptId"
-                  defaultValue=""
+                  value={concept}
                   className={fieldClass}
                   onChange={(event) => {
-                    const selected = concepts.find(
-                      ({ id }) => id === Number(event.target.value),
-                    );
-                    setAmount(
-                      selected?.defaultAmount
-                        ? String(selected.defaultAmount)
-                        : "",
-                    );
+                    setConcept(event.target.value);
                   }}
                 >
                   <option value="">Selecciona la matrícula</option>
@@ -231,7 +257,7 @@ export function EnrollmentFeesPanel() {
                   ))}
                 </select>
               </NativeSelectField>
-            </label>
+            </div>
             <label className="block text-sm">
               Monto por alumno (CLP)
               <input
@@ -251,18 +277,27 @@ export function EnrollmentFeesPanel() {
                 required
                 type="date"
                 name="dueDate"
+                value={dueDate}
+                onChange={(event) => setDueDate(event.target.value)}
                 className={fieldClass}
               />
             </label>
           </fieldset>
+          <div className="mt-3 flex flex-wrap gap-2">
           <Button
             type="submit"
             variant={preview ? "outline" : "default"}
             disabled={loading || busy || !years.length || !concepts.length}
-            className="mt-3 min-h-11"
+            className="min-h-11"
           >
             {action === "review" ? "Revisando padrón…" : "Revisar emisión"}
           </Button>
+          <Button type="submit" variant="outline" value="draft"
+            disabled={loading || busy || !years.length || !concepts.length}
+            className="min-h-11">
+            {action === "save-draft" ? "Guardando…" : "Guardar tarifa"}
+          </Button>
+          </div>
         </form>
         {preview && (
           <div className="space-y-4 border-t border-[var(--color-border)] pt-4">

@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
-import { chargesApi, conceptsApi, paymentsApi, studentsApi } from "@/lib/api";
+import { academicYearsApi, chargesApi, conceptsApi, paymentsApi, studentsApi } from "@/lib/api";
 import type {
   ChargeStatus,
   Course,
@@ -13,7 +13,6 @@ import type {
   PaymentMethod,
   Student,
 } from "@/lib/api";
-import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -67,6 +66,7 @@ type ChargeFormRow = {
   dueDate: string;
   status?: ChargeStatus;
   paidAmount?: number;
+  isEnrollmentFee?: boolean;
 };
 
 type FinancialPlanForm = {
@@ -80,8 +80,8 @@ const FILTERS: Array<{ value: FilterMode; label: string }> = [
 ];
 
 const STATUS_LABELS: Record<FinancialSetupStatus, string> = {
-  PENDING: "Pendiente de Setup",
-  CONFIGURED: "Configurado",
+  PENDING: "Pendiente",
+  CONFIGURED: "Con cargos",
 };
 
 const QUICK_PAYMENT_METHODS: PaymentMethod[] = [
@@ -92,13 +92,13 @@ const QUICK_PAYMENT_METHODS: PaymentMethod[] = [
   "CHECK",
 ];
 
-async function fetchAllStudentsForRadar(): Promise<Student[]> {
+async function fetchAllStudentsForRadar(academicYearId: number): Promise<Student[]> {
   const all: Student[] = [];
   let page = 1;
   const limit = 200;
 
   for (;;) {
-    const res = await studentsApi.getAll({ page, limit });
+    const res = await studentsApi.getAll({ page, limit, academicYearId });
     all.push(...res.data);
     const lastPage = res.meta.lastPage ?? res.meta.totalPages ?? 1;
     if (page >= lastPage || res.data.length === 0) break;
@@ -111,6 +111,15 @@ async function fetchAllStudentsForRadar(): Promise<Student[]> {
 
 function getFinancialSetup(student: Student): FinancialSetupStatus {
   return student.financialSetup ?? "PENDING";
+}
+
+function billingLabel(student: Student) {
+  const charges = student.yearBilling;
+  if (charges?.enrollmentFeeCount) {
+    return charges.monthlyCount ? "Matrícula y mensualidades" : "Solo matrícula";
+  }
+  if (charges?.monthlyCount) return "Mensualidades";
+  return STATUS_LABELS[getFinancialSetup(student)];
 }
 
 const formatCurrency = formatCLP;
@@ -154,8 +163,11 @@ function formatDateInput(value: string): string {
 
 export default function FinancialSetupRadarPage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [years, setYears] = useState<Awaited<ReturnType<typeof academicYearsApi.getAll>>>([]);
+  const [yearId, setYearId] = useState<number>();
+  const [yearLoadError, setYearLoadError] = useState("");
+  const [reloadCount, setReloadCount] = useState(0);
+  const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<FilterMode>("PENDING");
   const [courseFilter, setCourseFilter] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -166,13 +178,15 @@ export default function FinancialSetupRadarPage() {
   >({});
   const [concepts, setConcepts] = useState<PaymentConcept[]>([]);
   const [sheetLoading, setSheetLoading] = useState(false);
+  const [sheetError, setSheetError] = useState("");
+  const sheetRequest = useRef(0);
   const [submitting, setSubmitting] = useState(false);
 
   // Generator Config State
   const [showGeneratorOptions, setShowGeneratorOptions] = useState(false);
-  const [genEnrollmentAmount, setGenEnrollmentAmount] = useState<number>(45000);
-  const [genMonthlyAmount, setGenMonthlyAmount] = useState<number>(45000);
-  const [genIncludeEnrollment, setGenIncludeEnrollment] = useState<boolean>(true);
+  const [genMonthlyAmount, setGenMonthlyAmount] = useState(0);
+  const [genMonthlyConceptId, setGenMonthlyConceptId] = useState("");
+  const [genFirstMonth, setGenFirstMonth] = useState(3);
   const [genMonthsCount, setGenMonthsCount] = useState<number>(10);
   const [genDueDay, setGenDueDay] = useState<number>(5);
 
@@ -192,13 +206,24 @@ export default function FinancialSetupRadarPage() {
     },
   );
 
-  const { fields, append, remove, replace } = useFieldArray({
+  const { fields, append, remove } = useFieldArray({
     control,
     name: "charges",
     keyName: "fieldId",
   });
   const watchedCharges = useWatch({ control, name: "charges" });
   const isEditing = selectedStudent?.financialSetup === "CONFIGURED";
+  const selectedYear = years.find((year) => year.id === yearId);
+  const monthlyConcepts = concepts.filter(
+    (concept) =>
+      concept.isActive && /mensualidad|colegiatura/.test(normalizeConceptName(concept.name)),
+  );
+  const courses = useMemo(
+    () => [...new Map(students.flatMap((student) => student.course
+      ? [[student.course.id, student.course] as [number, Course]]
+      : [])).values()].sort((a, b) => a.name.localeCompare(b.name, "es-CL")),
+    [students],
+  );
 
   const projectedAnnualDebt = useMemo(
     () =>
@@ -232,33 +257,25 @@ export default function FinancialSetupRadarPage() {
     0,
   );
 
-  const reloadStudents = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await fetchAllStudentsForRadar();
-      setStudents(data);
-    } catch (err: unknown) {
-      toast.error(
-        err instanceof Error ? err.message : "Error al cargar radar financiero",
-      );
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    let cancelled = false;
+    academicYearsApi.getAll()
+      .then((items) => {
+        if (!cancelled) setYears(items.filter(({ status }) => status === "DRAFT" || status === "ACTIVE"));
+      })
+      .catch(() => {
+        if (!cancelled) setYearLoadError("No se pudieron cargar los años académicos.");
+      });
+    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
+    if (yearId === undefined) return;
     let cancelled = false;
-
     (async () => {
       try {
-        const [studentsData, coursesData] = await Promise.all([
-          fetchAllStudentsForRadar(),
-          fetchAllCourses(),
-        ]);
-        if (!cancelled) {
-          setStudents(studentsData);
-          setCourses(coursesData);
-        }
+        const studentsData = await fetchAllStudentsForRadar(yearId);
+        if (!cancelled) setStudents(studentsData);
       } catch (err: unknown) {
         if (!cancelled) {
           toast.error(
@@ -275,14 +292,20 @@ export default function FinancialSetupRadarPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [yearId, reloadCount]);
 
   const openSetupSheet = async (student: Student) => {
+    if (!selectedYear) return;
+    const request = ++sheetRequest.current;
     setSelectedStudent(student);
     reset({ charges: [] });
     setPaymentHistory([]);
     setPaymentAssignments({});
     setShowGeneratorOptions(false);
+    setSheetError("");
+    setGenMonthlyAmount(0);
+    setGenMonthlyConceptId("");
+    setGenFirstMonth(Number(selectedYear.startDate.slice(5, 7)) || 3);
     setSheetLoading(true);
 
     try {
@@ -294,8 +317,9 @@ export default function FinancialSetupRadarPage() {
           limit: "20",
         }),
         conceptsApi.getAll(),
-        isConfigured ? chargesApi.getPlan(student.id) : Promise.resolve([]),
+        chargesApi.getPlan(student.id, selectedYear.id),
       ]);
+      if (sheetRequest.current !== request) return;
 
       const activeConcepts = conceptsRes.filter((concept) => concept.isActive);
       const activeConceptIds = new Set(
@@ -308,23 +332,10 @@ export default function FinancialSetupRadarPage() {
         ) as PaymentConcept[];
 
       const allConcepts = [...activeConcepts, ...planConcepts];
-      setPaymentHistory(paymentsRes.data);
+      const planChargeIds = new Set(planRes.map(({ id }) => id));
+      const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
+      setPaymentHistory(relevantPayments);
       setConcepts(allConcepts);
-
-      // Initialize generator defaults from concepts
-      const matriculaConcept = allConcepts.find((c) =>
-        normalizeConceptName(c.name).includes("matricula"),
-      );
-      const mensualidadConcept = allConcepts.find((c) =>
-        normalizeConceptName(c.name).includes("mensualidad"),
-      );
-
-      if (matriculaConcept?.defaultAmount) {
-        setGenEnrollmentAmount(matriculaConcept.defaultAmount);
-      }
-      if (mensualidadConcept?.defaultAmount) {
-        setGenMonthlyAmount(mensualidadConcept.defaultAmount);
-      }
 
       if (isConfigured) {
         const planRows = planRes.map((charge) => ({
@@ -334,6 +345,7 @@ export default function FinancialSetupRadarPage() {
           dueDate: toDateInputValue(charge.dueDate),
           status: charge.status,
           paidAmount: charge.paidAmount,
+          isEnrollmentFee: charge.isEnrollmentFee,
         }));
 
         reset({
@@ -343,24 +355,28 @@ export default function FinancialSetupRadarPage() {
 
       setPaymentAssignments(
         Object.fromEntries(
-          paymentsRes.data.map((payment) => [
+          relevantPayments.map((payment) => [
             payment.id,
             payment.chargeId ? `id:${payment.chargeId}` : "",
           ]),
         ),
       );
     } catch (err: unknown) {
-      toast.error(
-        err instanceof Error
-          ? err.message
-          : "Error al cargar contexto financiero",
-      );
+      if (sheetRequest.current === request) {
+        setSheetError(err instanceof Error ? err.message : "No se pudo cargar el plan.");
+      }
     } finally {
-      setSheetLoading(false);
+      if (sheetRequest.current === request) setSheetLoading(false);
     }
   };
 
+  const closeSetupSheet = () => {
+    ++sheetRequest.current;
+    setSelectedStudent(null);
+  };
+
   const refreshConfiguredStudentContext = async (student: Student) => {
+    const request = sheetRequest.current;
     const [paymentsRes, conceptsRes, planRes] = await Promise.all([
       paymentsApi.getAll({
         studentId: String(student.id),
@@ -368,8 +384,9 @@ export default function FinancialSetupRadarPage() {
         limit: "20",
       }),
       conceptsApi.getAll(),
-      chargesApi.getPlan(student.id),
+      chargesApi.getPlan(student.id, yearId),
     ]);
+    if (sheetRequest.current !== request) return;
 
     const activeConcepts = conceptsRes.filter((concept) => concept.isActive);
     const activeConceptIds = new Set(
@@ -381,7 +398,9 @@ export default function FinancialSetupRadarPage() {
         (concept) => concept && !activeConceptIds.has(concept.id),
       ) as PaymentConcept[];
 
-    setPaymentHistory(paymentsRes.data);
+    const planChargeIds = new Set(planRes.map(({ id }) => id));
+    const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
+    setPaymentHistory(relevantPayments);
     setConcepts([...activeConcepts, ...planConcepts]);
     reset({
       charges: planRes.map((charge) => ({
@@ -391,11 +410,12 @@ export default function FinancialSetupRadarPage() {
         dueDate: toDateInputValue(charge.dueDate),
         status: charge.status,
         paidAmount: charge.paidAmount,
+        isEnrollmentFee: charge.isEnrollmentFee,
       })),
     });
     setPaymentAssignments(
       Object.fromEntries(
-        paymentsRes.data.map((payment) => [
+        relevantPayments.map((payment) => [
           payment.id,
           payment.chargeId ? `id:${payment.chargeId}` : "",
         ]),
@@ -441,62 +461,48 @@ export default function FinancialSetupRadarPage() {
   }, [courseFilter, filter, searchTerm, students]);
 
   const generatePlan = () => {
-    const year = new Date().getFullYear();
-    const fallbackConcept = concepts[0];
-    const enrollmentConcept =
-      concepts.find((concept) =>
-        normalizeConceptName(concept.name).includes("matricula"),
-      ) ?? fallbackConcept;
-    const monthlyConcept =
-      concepts.find((concept) =>
-        normalizeConceptName(concept.name).includes("mensualidad general"),
-      ) ??
-      concepts.find((concept) =>
-        normalizeConceptName(concept.name).includes("mensualidad"),
-      ) ??
-      fallbackConcept;
-
-    if (!fallbackConcept) {
-      toast.error("No hay conceptos activos para generar el año escolar");
+    const year = Number(selectedYear?.startDate.slice(0, 4));
+    const concept = monthlyConcepts.find(({ id }) => String(id) === genMonthlyConceptId);
+    if (!year || !concept || genMonthlyAmount < 1) {
+      toast.error("Selecciona un concepto de mensualidad e ingresa el monto.");
       return;
     }
-
+    const firstMonthIndex = genFirstMonth - 1;
+    if (firstMonthIndex + genMonthsCount > 12) {
+      toast.error("El calendario elegido supera diciembre del año seleccionado.");
+      return;
+    }
+    const existingMonths = new Set(
+      (watchedCharges ?? [])
+        .filter((charge) => Number(charge.conceptId) === concept.id && charge.status !== "CANCELLED")
+        .map((charge) => charge.dueDate.slice(0, 7)),
+    );
     const generatedCharges: ChargeFormRow[] = [];
-
-    // Matricula (si está marcada)
-    if (genIncludeEnrollment && enrollmentConcept) {
-      generatedCharges.push({
-        conceptId: enrollmentConcept.id,
-        amount: genEnrollmentAmount || 45000,
-        dueDate: buildDueDate(year, 2, genDueDay), // Marzo
-        status: "PENDING",
-        paidAmount: 0,
-      });
-    }
-
-    // Mensualidades (Marzo a Diciembre por defecto)
     for (let index = 0; index < genMonthsCount; index++) {
-      const monthIndex = index + 2; // mes 2 = marzo, mes 11 = diciembre
-      if (monthIndex > 11) break; // no pasar de diciembre
+      const dueDate = buildDueDate(year, firstMonthIndex + index, genDueDay);
+      if (existingMonths.has(dueDate.slice(0, 7))) continue;
       generatedCharges.push({
-        conceptId: monthlyConcept.id,
-        amount: genMonthlyAmount || 45000,
-        dueDate: buildDueDate(year, monthIndex, genDueDay),
+        conceptId: concept.id,
+        amount: genMonthlyAmount,
+        dueDate,
         status: "PENDING",
         paidAmount: 0,
       });
     }
-
-    replace(generatedCharges);
+    if (!generatedCharges.length) {
+      toast.info("Ya existen mensualidades de ese concepto para los meses elegidos.");
+      return;
+    }
+    append(generatedCharges);
     setShowGeneratorOptions(false);
-    toast.success(`Plan de ${generatedCharges.length} cuotas generado`);
+    toast.success(`${generatedCharges.length} mensualidades agregadas al plan para revisar.`);
   };
 
   const removeUnpaidCharges = () => {
     const unpaidIndexes: number[] = [];
     fields.forEach((field, index) => {
       const paid = Number(field.paidAmount ?? 0);
-      if (paid === 0 && field.status !== "PAID") {
+      if (paid === 0 && field.status !== "PAID" && !field.isEnrollmentFee) {
         unpaidIndexes.push(index);
       }
     });
@@ -512,7 +518,7 @@ export default function FinancialSetupRadarPage() {
   };
 
   const submitFinancialPlan = async (data: FinancialPlanForm) => {
-    if (!selectedStudent) return;
+    if (!selectedStudent || yearId === undefined || sheetLoading || sheetError) return;
     const isConfigured = getFinancialSetup(selectedStudent) === "CONFIGURED";
     const fieldIndexByAssignmentValue = new Map(
       fields.map((field, index) => [
@@ -529,14 +535,15 @@ export default function FinancialSetupRadarPage() {
       amount: parseCLP(charge.amount ?? fields[index]?.amount),
       dueDate: charge.dueDate || fields[index]?.dueDate || "",
     }));
-    const paymentAllocations = paymentHistory.map((payment) => {
+    const paymentAllocations = paymentHistory.flatMap((payment) => {
       const assignmentValue = paymentAssignments[payment.id] ?? "";
+      if (assignmentValue === (payment.chargeId ? `id:${payment.chargeId}` : "")) return [];
       const chargeIndex = fieldIndexByAssignmentValue.get(assignmentValue);
 
-      return {
+      return [{
         paymentId: payment.id,
         ...(chargeIndex == null ? {} : { chargeIndex }),
-      };
+      }];
     });
 
     if (
@@ -555,18 +562,19 @@ export default function FinancialSetupRadarPage() {
         await chargesApi.updateFinancialPlan(selectedStudent.id, {
           charges,
           paymentAllocations,
-        });
+        }, yearId);
         toast.success("Plan financiero actualizado exitosamente");
       } else {
         await chargesApi.setupFinancialPlan(selectedStudent.id, {
           charges,
           paymentAllocations,
-        });
+        }, yearId);
         toast.success("Plan financiero configurado exitosamente");
       }
-      setSelectedStudent(null);
+      closeSetupSheet();
       reset({ charges: [] });
-      await reloadStudents();
+      setLoading(true);
+      setReloadCount((count) => count + 1);
     } catch (err: unknown) {
       toast.error(
         err instanceof Error ? err.message : "Error al configurar deuda",
@@ -620,7 +628,7 @@ export default function FinancialSetupRadarPage() {
       toast.success("Pago rápido creado y cuota marcada como pagada");
       closeQuickPaymentDialog();
       await refreshConfiguredStudentContext(selectedStudent);
-      await reloadStudents();
+      setReloadCount((count) => count + 1);
     } catch (err: unknown) {
       toast.error(
         err instanceof Error ? err.message : "Error al crear pago rápido",
@@ -655,13 +663,43 @@ export default function FinancialSetupRadarPage() {
 
       <EnrollmentFeesPanel />
 
+      <div className="max-w-sm space-y-2">
+        <label htmlFor="financial-setup-year" className="text-sm font-medium text-[var(--color-text-secondary)]">
+          Año del plan por alumno
+        </label>
+        <NativeSelectField>
+          <select
+            id="financial-setup-year"
+            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2.5 text-sm text-white focus-visible:outline-2"
+            value={yearId ?? ""}
+            disabled={Boolean(selectedStudent)}
+            onChange={(event) => {
+              const value = Number(event.target.value) || undefined;
+              setStudents([]);
+              setCourseFilter("");
+              setLoading(value !== undefined);
+              setYearId(value);
+            }}
+          >
+            <option value="">Selecciona un año</option>
+            {years.map(({ id, label, status }) => (
+              <option key={id} value={id}>
+                {label} · {status === "DRAFT" ? "Borrador" : "Activo"}
+              </option>
+            ))}
+          </select>
+        </NativeSelectField>
+        {yearLoadError && <p role="alert" className="text-sm text-red-300">{yearLoadError}</p>}
+      </div>
+
+      <div hidden={!selectedYear} className="space-y-6">
       {/* Tarjetas de Estadísticas / KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {/* Avance de Configuración */}
         <Card className="glass border-[var(--color-border)] bg-[var(--color-surface)] shadow-sm">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center justify-between gap-3 text-white text-base">
-              <span>Avance de Configuración</span>
+                <span>Alumnos con cargos</span>
               <span className="text-xl font-bold font-mono text-emerald-300">
                 {metrics.progress}%
               </span>
@@ -909,7 +947,7 @@ export default function FinancialSetupRadarPage() {
                           ) : (
                             <AlertTriangle className="w-3 h-3" />
                           )}
-                          {STATUS_LABELS[setup]}
+                          {billingLabel(student)}
                         </Badge>
                       </td>
 
@@ -961,12 +999,13 @@ export default function FinancialSetupRadarPage() {
         )}
       </div>
 
+      </div>
       {/* Sheet / Drawer de Configuración y Reestructuración de Deuda */}
       <Sheet
         open={!!selectedStudent}
         onOpenChange={(open) => {
-          if (!open) {
-            setSelectedStudent(null);
+          if (!open && !submitting && !quickPaymentSubmitting) {
+            closeSetupSheet();
             setPaymentAssignments({});
             setShowGeneratorOptions(false);
             reset({ charges: [] });
@@ -978,7 +1017,7 @@ export default function FinancialSetupRadarPage() {
           <SheetHeader className="bg-[var(--color-bg)]/60 px-6 py-5 border-b border-[var(--color-border)]">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
               <div className="min-w-0 space-y-1">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2 pr-7">
                   <SheetTitle className="text-xl sm:text-2xl font-bold text-white">
                     {isEditing
                       ? "Reestructurar Plan Financiero"
@@ -992,7 +1031,7 @@ export default function FinancialSetupRadarPage() {
                     }
                     className="gap-1 text-xs"
                   >
-                    {selectedStudent ? STATUS_LABELS[getFinancialSetup(selectedStudent)] : ""}
+                     {selectedStudent ? billingLabel(selectedStudent) : ""}
                   </Badge>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5 text-xs text-[var(--color-text-secondary)] pt-1">
@@ -1001,7 +1040,7 @@ export default function FinancialSetupRadarPage() {
                   <span className="font-mono text-blue-300">{selectedStudent?.rut}</span>
                   <span>·</span>
                   <Badge variant="secondary" className="text-[11px]">
-                    {selectedStudent?.course?.name ?? "Sin curso"}
+                    {selectedStudent?.course?.name ?? "Sin curso"} · {selectedYear?.label}
                   </Badge>
                   {selectedStudent?.guardian?.name && (
                     <>
@@ -1017,9 +1056,9 @@ export default function FinancialSetupRadarPage() {
           </SheetHeader>
 
           {/* Cuerpo Dividido: Historial de Pagos (Izquierda) + Plan de Cuotas (Derecha) */}
-          <div className="grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-hidden xl:grid-cols-[minmax(420px,0.95fr)_minmax(680px,1.45fr)]">
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-0 overflow-y-auto xl:grid-cols-[minmax(420px,0.95fr)_minmax(680px,1.45fr)] xl:overflow-hidden">
             {/* Panel Izquierdo: Pagos Históricos y Reasignación */}
-            <section className="min-h-0 overflow-y-auto border-b border-[var(--color-border)] p-5 xl:border-r xl:border-b-0 xl:p-6 bg-[var(--color-bg)]/20">
+            <section className="min-w-0 border-b border-[var(--color-border)] bg-[var(--color-bg)]/20 p-5 xl:min-h-0 xl:overflow-y-auto xl:border-r xl:border-b-0 xl:p-6">
               <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                 <div>
                   <h3 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
@@ -1032,7 +1071,9 @@ export default function FinancialSetupRadarPage() {
                 </div>
               </div>
 
-              {sheetLoading ? (
+              {sheetError ? (
+                <p role="alert" className="text-sm text-red-300">{sheetError}</p>
+              ) : sheetLoading ? (
                 <div className="flex flex-col items-center justify-center py-20 gap-2">
                   <div className="h-7 w-7 animate-spin rounded-full border-2 border-[var(--color-primary)] border-t-transparent" />
                   <span className="text-xs text-[var(--color-text-muted)]">Cargando pagos...</span>
@@ -1125,7 +1166,7 @@ export default function FinancialSetupRadarPage() {
             </section>
 
             {/* Panel Derecho: Generador y Editor de Cuotas */}
-            <section className="min-h-0 overflow-y-auto p-5 xl:p-6 space-y-5">
+            <section className="min-w-0 space-y-5 p-5 xl:min-h-0 xl:overflow-y-auto xl:p-6">
               {/* Tarjetas de Resumen Financiero en Vivo */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="glass rounded-xl p-3.5 border border-emerald-500/30 bg-emerald-500/10">
@@ -1162,10 +1203,10 @@ export default function FinancialSetupRadarPage() {
                   <div>
                     <h3 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
                       <Wand2 className="w-4 h-4 text-amber-400" />
-                      Generador de Cuotas Anuales
+                      Agregar mensualidades
                     </h3>
                     <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                      Crea automáticamente las cuotas de matrícula y colegiatura del año.
+                      Añade cuotas al plan de {selectedYear?.label} y conserva los cargos existentes.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1180,46 +1221,36 @@ export default function FinancialSetupRadarPage() {
                     <button
                       type="button"
                       onClick={generatePlan}
-                      disabled={sheetLoading || concepts.length === 0}
+                       disabled={sheetLoading || monthlyConcepts.length === 0 || !showGeneratorOptions}
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 text-xs font-bold shadow-md shadow-amber-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
                     >
                       <Wand2 className="w-3.5 h-3.5" />
-                      <span>Cargar Plan Estándar</span>
+                       <span>Agregar al plan</span>
                     </button>
                   </div>
                 </div>
 
                 {/* Parámetros Expandibles del Generador */}
                 {showGeneratorOptions && (
-                  <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] grid grid-cols-1 sm:grid-cols-4 gap-3.5 animate-fade-in text-xs">
+                   <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
                     <div>
-                      <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
-                        Monto Matrícula ($)
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={genEnrollmentAmount ? formatNumberCLP(genEnrollmentAmount) : ""}
-                        onChange={(e) => setGenEnrollmentAmount(parseCLP(e.target.value))}
-                        placeholder="0"
-                        className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white font-mono text-xs outline-none focus:border-[var(--color-primary)]"
-                      />
-                      <label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-[var(--color-text-muted)] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={genIncludeEnrollment}
-                          onChange={(e) => setGenIncludeEnrollment(e.target.checked)}
-                          className="rounded border-[var(--color-border)]"
-                        />
-                        <span>Incluir Matrícula</span>
-                      </label>
+                       <label htmlFor="monthly-concept" className="block text-sm mb-1">Concepto</label>
+                       <NativeSelectField>
+                         <select id="monthly-concept" value={genMonthlyConceptId}
+                           onChange={(event) => setGenMonthlyConceptId(event.target.value)}
+                           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white">
+                           <option value="">Selecciona una mensualidad</option>
+                           {monthlyConcepts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                         </select>
+                       </NativeSelectField>
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
+                       <label htmlFor="monthly-amount" className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
                         Monto Mensualidad ($)
                       </label>
                       <input
+                         id="monthly-amount"
                         type="text"
                         inputMode="numeric"
                         value={genMonthlyAmount ? formatNumberCLP(genMonthlyAmount) : ""}
@@ -1230,30 +1261,45 @@ export default function FinancialSetupRadarPage() {
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
+                       <label htmlFor="monthly-count" className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
                         Cantidad de Cuotas
                       </label>
                       <NativeSelectField>
                         <select
+                           id="monthly-count"
                           value={genMonthsCount}
                           onChange={(e) => setGenMonthsCount(Number(e.target.value))}
                           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white text-xs outline-none focus:border-[var(--color-primary)]"
                         >
-                          <option value={10}>10 cuotas (Mar a Dic)</option>
-                          <option value={11}>11 cuotas (Feb a Dic)</option>
-                          <option value={12}>12 cuotas (Ene a Dic)</option>
-                          <option value={9}>9 cuotas (Mar a Nov)</option>
-                          <option value={5}>5 cuotas semestrales</option>
+                           {Array.from({ length: 12 }, (_, index) => index + 1).map((count) => (
+                             <option key={count} value={count}>{count}</option>
+                           ))}
                         </select>
                       </NativeSelectField>
                     </div>
 
+                     <div>
+                       <label htmlFor="monthly-first-month" className="block text-sm mb-1">Primer mes</label>
+                       <NativeSelectField>
+                         <select id="monthly-first-month" value={genFirstMonth}
+                           onChange={(event) => setGenFirstMonth(Number(event.target.value))}
+                           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white">
+                           {Array.from({ length: 12 }, (_, index) => (
+                             <option key={index} value={index + 1}>
+                               {new Intl.DateTimeFormat("es-CL", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2027, index, 1)))}
+                             </option>
+                           ))}
+                         </select>
+                       </NativeSelectField>
+                     </div>
+
                     <div>
-                      <label className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
+                       <label htmlFor="monthly-due-day" className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
                         Día de Vencimiento
                       </label>
                       <NativeSelectField>
                         <select
+                           id="monthly-due-day"
                           value={genDueDay}
                           onChange={(e) => setGenDueDay(Number(e.target.value))}
                           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white text-xs outline-none focus:border-[var(--color-primary)]"
@@ -1276,7 +1322,7 @@ export default function FinancialSetupRadarPage() {
                   <div className="rounded-xl border border-dashed border-[var(--color-border)] p-10 text-center text-xs text-[var(--color-text-muted)] space-y-2">
                     <Wand2 className="w-8 h-8 mx-auto text-[var(--color-text-muted)]/50" />
                     <p className="font-medium text-white">No hay cuotas configuradas aún</p>
-                    <p>Usa el botón &quot;Cargar Plan Estándar&quot; arriba o agrega cuotas manualmente.</p>
+                     <p>Agrega una cuota manual o configura las mensualidades cuando tengas el monto.</p>
                   </div>
                 ) : (
                   <div className="space-y-3">
@@ -1335,7 +1381,7 @@ export default function FinancialSetupRadarPage() {
                                   {...register(`charges.${index}.conceptId`, {
                                     valueAsNumber: true,
                                   })}
-                                  disabled={isPaid}
+                                   disabled={isPaid || field.isEnrollmentFee}
                                   className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs text-white outline-none focus:border-[var(--color-primary)] disabled:opacity-70"
                                 >
                                   <option value="">Seleccionar...</option>
@@ -1401,7 +1447,7 @@ export default function FinancialSetupRadarPage() {
                               )}
 
                               {/* Botón Eliminar Cuota */}
-                              {!isPaid ? (
+                               {!isPaid && !hasPayments && !field.isEnrollmentFee ? (
                                 <button
                                   type="button"
                                   onClick={() => remove(index)}
@@ -1414,7 +1460,7 @@ export default function FinancialSetupRadarPage() {
                               ) : (
                                 <div
                                   className="inline-flex h-9 w-9 items-center justify-center text-slate-500"
-                                  title="Cuota pagada (no se puede eliminar)"
+                                   title={field.isEnrollmentFee ? "Matrícula emitida" : "Cuota con pagos registrados"}
                                 >
                                   <Lock className="h-3.5 w-3.5" />
                                 </div>
@@ -1463,14 +1509,15 @@ export default function FinancialSetupRadarPage() {
                   <div className="flex items-center gap-2 justify-end">
                     <button
                       type="button"
-                      onClick={() => setSelectedStudent(null)}
+                      onClick={closeSetupSheet}
+                      disabled={submitting || quickPaymentSubmitting}
                       className="px-4 py-2 text-xs font-medium text-[var(--color-text-secondary)] hover:text-white transition-colors"
                     >
                       Cancelar
                     </button>
                     <button
                       type="submit"
-                      disabled={submitting || fields.length === 0}
+                      disabled={submitting || sheetLoading || Boolean(sheetError) || fields.length === 0}
                       className="rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-lg shadow-blue-600/20 hover:shadow-blue-600/35 transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {submitting
