@@ -70,7 +70,17 @@ export class PortalService {
             id: true,
             rut: true,
             name: true,
+            nationalIdType: true,
             course: { select: { id: true, name: true } },
+            enrollments: {
+              where: { academicYear: { label: { in: ['2026', '2027'] } } },
+              select: {
+                id: true,
+                status: true,
+                course: { select: { name: true } },
+                academicYear: { select: { label: true } },
+              },
+            },
             charges: {
               where: {
                 deletedAt: null,
@@ -83,6 +93,7 @@ export class PortalService {
                 paidAmount: true,
                 dueDate: true,
                 status: true,
+                isEnrollmentFee: true,
                 enrollment: {
                   select: {
                     academicYear: { select: { id: true, label: true } },
@@ -130,6 +141,7 @@ export class PortalService {
           paidAmount,
           outstandingAmount: Math.max(amount - paidAmount, 0),
           status: this.toPortalStatus(charge.status, charge.dueDate, today),
+          ...(charge.isEnrollmentFee ? { isEnrollmentFee: true } : {}),
           concept: charge.concept
             ? {
                 id: charge.concept?.id ?? null,
@@ -146,10 +158,40 @@ export class PortalService {
         };
       });
 
+      const current = student.enrollments?.find(
+        ({ academicYear, status }) =>
+          academicYear.label === '2027' && status === 'ACTIVE',
+      );
+      const priorBalance = installments.reduce(
+        (total, charge) =>
+          total +
+          (charge.academicYear?.label === '2026'
+            ? charge.outstandingAmount
+            : 0),
+        0,
+      );
+      const returning =
+        priorBalance > 0 ||
+        Boolean(
+          student.enrollments?.some(
+            ({ academicYear }) => academicYear.label === '2026',
+          ),
+        );
       return {
         id: student.id,
         rut: student.rut,
         name: student.name,
+        ...(current
+          ? {
+              enrollment2027: {
+                id: current.id,
+                course: current.course.name,
+                returning,
+                priorBalance,
+                nationalIdType: student.nationalIdType ?? 'RUN',
+              },
+            }
+          : {}),
         course: student.course
           ? {
               id: student.course?.id ?? null,
