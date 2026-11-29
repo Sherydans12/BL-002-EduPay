@@ -1,4 +1,4 @@
-# ADR-0029 · Habilitación del pago en el Portal 2027
+# ADR-0030 · Habilitación del pago en el Portal 2027
 
 El 28 de noviembre de 2026 Administración solicitó un ingreso guiado para los alumnos nuevos de 1.º básico y regularizar el saldo 2026 de cada alumno antiguo antes de iniciar el pago web de su matrícula 2027.
 
