@@ -1317,7 +1317,10 @@ export default function FinancialSetupRadarPage() {
               </div>
 
               {/* Formulario Principal de Cuotas */}
-              <form onSubmit={handleSubmit(submitFinancialPlan)} className="space-y-4">
+              <form
+                onSubmit={(event) => void handleSubmit(submitFinancialPlan)(event)}
+                className="space-y-4"
+              >
                 {fields.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[var(--color-border)] p-10 text-center text-xs text-[var(--color-text-muted)] space-y-2">
                     <Wand2 className="w-8 h-8 mx-auto text-[var(--color-text-muted)]/50" />
