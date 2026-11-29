@@ -340,6 +340,7 @@ model Charge {
   enrollment   Enrollment   @relation(fields: [enrollmentId], references: [id])
   amount     Int
   paidAmount Int            @default(0)
+  isEnrollmentFee Boolean   @default(false)
   dueDate    DateTime
   status     ChargeStatus   @default(PENDING)
   notes      String?
@@ -365,6 +366,7 @@ model AcademicYear {
   status                  AcademicYearStatus @default(ACTIVE)
   /// Académico AcademicYear.id when the year is linked to the canonical one.
   canonicalAcademicYearId String?            @db.Uuid
+  enrollmentFeeDraft      Json?
   courses                 Course[]
   enrollments             Enrollment[]
   createdAt               DateTime           @default(now())

@@ -1,8 +1,11 @@
 import { INestApplication } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { App } from 'supertest/types';
 
 import { AuthService } from '../src/auth/auth.service';
+import { PortalService } from '../src/portal/portal.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createE2eApp } from './helpers/create-e2e-app';
 import { seedE2eDatabase, type E2eSeedContext } from './helpers/seed-e2e-db';
@@ -133,6 +136,13 @@ describe('Billing by academic year (e2e)', () => {
       .get(`/api/charges/plan/${ctx.studentId}?academicYearId=${year2027Id}`)
       .set(auth())
       .expect(200);
+    const roster2027 = await api()
+      .get(`/api/students?academicYearId=${year2027Id}`)
+      .set(auth())
+      .expect(200);
+    expect(roster2027.body.data).toEqual([
+      expect.objectContaining({ id: ctx.studentId, course: expect.objectContaining({ name: 'Curso E2E' }) }),
+    ]);
     expect(
       plan2026.body.data.map((charge: { amount: number }) => charge.amount),
     ).toEqual([100000, 75000]);
@@ -246,6 +256,18 @@ describe('Billing by academic year (e2e)', () => {
     };
     const previewPath = '/api/charges/enrollment-fees/preview';
     const issuePath = '/api/charges/enrollment-fees/issue';
+    const draftPath = '/api/charges/enrollment-fees/draft';
+    await api().put(draftPath).send(input).expect(401);
+    await api().put(draftPath).set(token).send({ ...input, academicYearId: otherYear.id }).expect(404);
+    const chargeCountBeforeDraft = await prisma.charge.count();
+    await api().put(draftPath).set(token).send(input).expect(200);
+    const savedDraft = await api().get(`${draftPath}/${year2027Id}`).set(token).expect(200);
+    expect(savedDraft.body.data.draft).toEqual({
+      conceptId: input.conceptId,
+      amount: input.amount,
+      dueDate: input.dueDate,
+    });
+    expect(await prisma.charge.count()).toBe(chargeCountBeforeDraft);
     await api().post(previewPath).send(input).expect(401);
     await api()
       .post(previewPath)
@@ -300,6 +322,7 @@ describe('Billing by academic year (e2e)', () => {
       status: 'DRAFT',
     });
     expect(fee.dueDate.toISOString().slice(0, 10)).toBe('2026-12-15');
+    expect(fee.isEnrollmentFee).toBe(true);
     expect(
       await prisma.charge.findMany({
         where: { id: { in: prior.map(({ id }) => id) } },
@@ -310,6 +333,80 @@ describe('Billing by academic year (e2e)', () => {
       await api().post(previewPath).set(token).send(input).expect(401);
     } finally {
       await prisma.user.update({ where: { email }, data: { isActive: true } });
+    }
+
+    const canonicalTenantId = randomUUID();
+    const otherCanonicalTenantId = randomUUID();
+    const enrollmentId = randomUUID();
+    const actor = await prisma.user.findUniqueOrThrow({ where: { email } });
+    await prisma.tenantCanonicalMapping.createMany({
+      data: [
+        { tenantId: 'colegio-conquistadores', canonicalTenantId, assignedByUserId: actor.id, correlationId: 'qa', reason: 'qa' },
+        { tenantId: 'billing-e2e-other', canonicalTenantId: otherCanonicalTenantId, assignedByUserId: actor.id, correlationId: 'qa', reason: 'qa' },
+      ],
+    });
+    await prisma.enrollment.update({
+      where: { id: fee.enrollmentId },
+      data: { canonicalEnrollmentId: enrollmentId },
+    });
+    const config = app.get(ConfigService);
+    config.set('ACADEMIC_FINANCIAL_PROJECTION_ENABLED', 'true');
+    const producerToken = 'synthetic-settlement-credential-2027';
+    config.set('ACADEMIC_FINANCIAL_PROJECTION_INBOUND_CREDENTIALS', JSON.stringify([
+      { keyId: 'qa-main', token: producerToken, canonicalTenantId },
+      { keyId: 'qa-other', token: producerToken, canonicalTenantId: otherCanonicalTenantId },
+    ]));
+    const path = '/api/integrations/academic-financial-projection/enrollment-payment-status';
+    const settlement = (keyId: string, bearer = producerToken) =>
+      api().post(path).set({
+        'X-EduPay-Service': 'ACADEMIC_PRODUCER',
+        'X-EduPay-Service-Key-Id': keyId,
+        Authorization: `Bearer ${bearer}`,
+      }).send({ enrollmentIds: [enrollmentId] });
+    try {
+      await settlement('qa-main', 'bad').expect(401);
+      const wrongTenant = await settlement('qa-other').set('x-tenant-id', 'colegio-conquistadores').expect(201);
+      expect(wrongTenant.body.data.items).toEqual([]);
+      const pending = await settlement('qa-main').expect(201);
+      expect(pending.body.data.items).toEqual([{ enrollmentId, state: 'DUE' }]);
+      const partial = await api().post('/api/payments/batch').set(token).send({
+        method: 'CASH',
+        paymentDate: '2026-11-27',
+        totalAmount: 9000,
+        isBoletaPending: true,
+        allocations: [{ studentId: ctx.studentId, conceptId: fee.conceptId, chargeId: fee.id, amount: 9000 }],
+      }).expect(201);
+      expect((await settlement('qa-main').expect(201)).body.data.items).toEqual([
+        { enrollmentId, state: 'DUE' },
+      ]);
+      const paid = await api()
+        .post(`/api/payments/charges/${fee.id}/mark-paid`)
+        .set(token)
+        .send({ method: 'CASH', paymentDate: '2026-11-27' })
+        .expect(201);
+      const settled = await settlement('qa-main').expect(201);
+      expect(settled.body.data.items).toEqual([{ enrollmentId, state: 'PAID' }]);
+      await api().delete(`/api/payments/groups/${paid.body.data.id}`).set(token).expect(200);
+      const revoked = await settlement('qa-main').expect(201);
+      expect(revoked.body.data.items).toEqual([{ enrollmentId, state: 'DUE' }]);
+      await api().delete(`/api/payments/groups/${partial.body.data.id}`).set(token).expect(200);
+      const portal = app.get(PortalService);
+      const portalInput = {
+        buyOrder: `QA-${randomUUID()}`,
+        amount: fee.amount,
+        paymentMethod: 'WEBPAY' as const,
+        chargeIds: [fee.id],
+      };
+      const webpay = await portal.syncPayment(portalInput, 'colegio-conquistadores');
+      expect((await settlement('qa-main').expect(201)).body.data.items).toEqual([{ enrollmentId, state: 'PAID' }]);
+      const repeated = await portal.syncPayment(portalInput, 'colegio-conquistadores');
+      expect(repeated).toMatchObject({ alreadyProcessed: true, paymentGroupId: webpay.paymentGroupId });
+      await api().delete(`/api/payments/groups/${webpay.paymentGroupId}`).set(token).expect(200);
+    } finally {
+      config.set('ACADEMIC_FINANCIAL_PROJECTION_ENABLED', 'false');
+      await prisma.tenantCanonicalMapping.deleteMany({
+        where: { canonicalTenantId: { in: [canonicalTenantId, otherCanonicalTenantId] } },
+      });
     }
   });
 });

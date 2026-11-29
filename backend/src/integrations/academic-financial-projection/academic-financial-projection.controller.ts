@@ -44,6 +44,18 @@ export class AcademicFinancialProjectionConsumerController {
       correlationId,
     );
   }
+
+  @Post('enrollment-payment-status')
+  @UseGuards(AcademicFinancialProjectionAuthGuard)
+  enrollmentPaymentStatus(
+    @Body() body: unknown,
+    @Req() request: AcademicFinancialProjectionRequest,
+  ) {
+    return this.projection.enrollmentPaymentStatus(
+      body,
+      request.academicFinancialProjectionPrincipal!.canonicalTenantId,
+    );
+  }
 }
 
 @ApiTags('academic-financial-projection-shadow')

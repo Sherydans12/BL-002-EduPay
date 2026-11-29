@@ -137,41 +137,89 @@ export class StudentsService {
     search?: string,
     status?: StudentStatus,
     guardianId?: number,
+    academicYearId?: number,
   ) {
     const skip = (page - 1) * limit;
+    const yearEnrollment = academicYearId !== undefined
+      ? {
+          academicYearId,
+          status: 'ACTIVE' as const,
+          ...(courseId ? { courseId } : {}),
+        }
+      : undefined;
     const where: Prisma.StudentWhereInput = {
       deletedAt: null,
-      ...(courseId ? { courseId } : {}),
+      ...(yearEnrollment
+        ? { enrollments: { some: yearEnrollment } }
+        : courseId
+          ? { courseId }
+          : {}),
       ...(guardianId ? { guardianId } : {}),
       ...(status ? { status } : {}),
       ...(buildStudentSearchWhere(search) ?? {}),
     };
 
-    const [students, total] = await Promise.all([
-      this.prisma.student.findMany({
-        where,
-        orderBy: { name: 'asc' },
-        include: {
-          course: true,
-          guardian: true,
-          charges: {
-            where: { status: 'OVERDUE', deletedAt: null },
-            select: { amount: true, paidAmount: true },
-          },
+    const pageQuery = { where, orderBy: { name: 'asc' as const }, skip, take: limit };
+    const related = {
+      course: true,
+      guardian: true,
+      charges: {
+        where: {
+          status: 'OVERDUE' as const,
+          deletedAt: null,
+          ...(academicYearId !== undefined ? { enrollment: { academicYearId } } : {}),
         },
-        skip,
-        take: limit,
-      }),
+        select: { amount: true, paidAmount: true },
+      },
+    } as const;
+    const enrollmentRelations = {
+      course: true,
+      charges: {
+        where: { deletedAt: null, status: { not: 'CANCELLED' as const } },
+        select: { isEnrollmentFee: true, concept: { select: { name: true } } },
+      },
+    } as const;
+    type YearAwareStudent = Prisma.StudentGetPayload<{ include: typeof related }> & {
+      enrollments?: Prisma.EnrollmentGetPayload<{ include: typeof enrollmentRelations }>[];
+    };
+    const [students, total]: [YearAwareStudent[], number] = await Promise.all([
+      yearEnrollment
+        ? this.prisma.student.findMany({
+            ...pageQuery,
+            include: {
+              ...related,
+              enrollments: { where: yearEnrollment, include: enrollmentRelations },
+            },
+          })
+        : this.prisma.student.findMany({ ...pageQuery, include: related }),
       this.prisma.student.count({ where }),
     ]);
 
-    const dataWithDebt = students.map(({ charges, ...student }) => {
+    const dataWithDebt = students.map(({ charges, enrollments, ...student }) => {
+      const enrollment = enrollments?.[0];
+      const billing = enrollment?.charges.reduce(
+        (summary, charge) => {
+          const name = charge.concept.name.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+          if (charge.isEnrollmentFee || name.includes('matricula')) summary.enrollmentFeeCount++;
+          if (/mensualidad|colegiatura/.test(name)) summary.monthlyCount++;
+          return summary;
+        },
+        { enrollmentFeeCount: 0, monthlyCount: 0 },
+      );
       const overdueDebt = charges.reduce(
         (sum, charge) => sum + Math.max(0, charge.amount - charge.paidAmount),
         0,
       );
       return {
         ...student,
+        ...(enrollment
+          ? {
+              courseId: enrollment.courseId,
+              course: enrollment.course,
+              financialSetup: enrollment.financialSetup,
+              yearBilling: billing,
+            }
+          : {}),
         overdueDebt,
         integrationReady: this.isIntegrationReady(student),
       };

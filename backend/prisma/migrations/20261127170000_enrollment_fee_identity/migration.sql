@@ -1,0 +1,1 @@
+ALTER TABLE "charges" ADD COLUMN "isEnrollmentFee" BOOLEAN NOT NULL DEFAULT false;

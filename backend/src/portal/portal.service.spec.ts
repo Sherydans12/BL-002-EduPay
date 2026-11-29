@@ -191,6 +191,51 @@ describe('PortalService', () => {
     expect(result.totalDebt).toBe(90000);
   });
 
+  it('informa el saldo pendiente del año de la matrícula, incluso para cuotas no vencidas', async () => {
+    const enrollment = (label: string) => ({
+      id: Number(label),
+      status: label === '2026' ? 'INACTIVE' : 'ACTIVE',
+      academicYear: { label },
+      course: { name: '2.º básico A' },
+    });
+    const charge = (
+      id: number,
+      year: string,
+      amount: number,
+      paidAmount = 0,
+    ) => ({
+      id,
+      amount,
+      paidAmount,
+      status: ChargeStatus.PENDING,
+      dueDate: new Date('2099-01-05'),
+      enrollment: enrollment(year),
+      isEnrollmentFee: year === '2027',
+    });
+    prisma.guardian.findFirst.mockResolvedValue({
+      students: [
+        {
+          id: 1,
+          enrollments: [enrollment('2026'), enrollment('2027')],
+          charges: [
+            charge(11, '2026', 30_000, 10_000),
+            charge(12, '2026', 100_000, 100_000),
+            charge(13, '2027', 240_000),
+          ],
+        },
+      ],
+    });
+    const { students } = await service.getGuardianStatement('12.345.678-9');
+    expect(students[0].enrollment2027).toMatchObject({
+      id: 2027,
+      returning: true,
+      priorBalance: 20_000,
+    });
+    expect(students[0].installments[2]).toMatchObject({
+      isEnrollmentFee: true,
+    });
+  });
+
   it('retorna arreglos vacíos y deuda cero si el apoderado no tiene alumnos', async () => {
     prisma.guardian.findFirst.mockResolvedValue({
       rut: '11.111.111-1',

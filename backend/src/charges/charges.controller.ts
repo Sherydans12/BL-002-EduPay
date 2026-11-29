@@ -24,6 +24,20 @@ import {
 export class ChargesController {
   constructor(private readonly chargesService: ChargesService) {}
 
+  @Get('enrollment-fees/draft/:academicYearId')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  enrollmentFeeDraft(@Param('academicYearId', ParseIntPipe) academicYearId: number) {
+    return this.chargesService.getEnrollmentFeeDraft(academicYearId);
+  }
+
+  @Put('enrollment-fees/draft')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  saveEnrollmentFeeDraft(@Body() input: PreviewEnrollmentFeesDto) {
+    return this.chargesService.saveEnrollmentFeeDraft(input);
+  }
+
   @Post('enrollment-fees/preview')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('manage:payments')
