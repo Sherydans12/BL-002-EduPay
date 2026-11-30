@@ -278,7 +278,8 @@ export class AcademicFinancialProjectionWriterService {
         AND e."academicYearId" = (
           SELECT y."id" FROM "academic_years" y
           WHERE y."tenantId" = ${tenantId} AND y."status" = 'ACTIVE'
-          ORDER BY y."startDate" DESC, y."id" DESC
+          ORDER BY CASE WHEN y."startDate" <= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Santiago')::date THEN 0 ELSE 1 END,
+            y."startDate" DESC, y."id" DESC
           LIMIT 1
         )
         AND (s."courseId" <> e."courseId"

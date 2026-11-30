@@ -27,6 +27,7 @@ export class CommunicationActionsController {
     return this.communicationActionsService.getRemindersPreview(
       query.courseId,
       query.studentId,
+      query.academicYearId,
     );
   }
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ChargeStatus, Prisma } from '@prisma/client';
+import { requireAcademicYear } from '../academic-years/academic-years.service';
 import { MailService } from '../mail/mail.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SendPaymentRemindersDto } from './dto/send-payment-reminders.dto';
@@ -30,10 +31,28 @@ export class CommunicationActionsService {
     private readonly mailService: MailService,
   ) {}
 
-  private async fetchOverdueCharges(courseId?: number, studentId?: number) {
+  private async fetchOverdueCharges(
+    courseId?: number,
+    studentId?: number,
+    academicYearId?: number,
+  ) {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
     const now = new Date();
     const where: Prisma.ChargeWhereInput = {
       deletedAt: null,
+      ...(year
+        ? {
+            tenantId: year.tenantId,
+            enrollment: {
+              tenantId: year.tenantId,
+              academicYearId: year.id,
+              ...(courseId ? { courseId } : {}),
+            },
+          }
+        : {}),
       status: {
         in: [
           ChargeStatus.PENDING,
@@ -44,7 +63,7 @@ export class CommunicationActionsService {
       dueDate: { lte: now },
       student: {
         deletedAt: null,
-        ...(courseId ? { courseId } : {}),
+        ...(!year && courseId ? { courseId } : {}),
         ...(studentId ? { id: studentId } : {}),
         guardian: {
           deletedAt: null,
@@ -57,6 +76,9 @@ export class CommunicationActionsService {
       where,
       include: {
         concept: true,
+        enrollment: {
+          select: { course: { select: { id: true, name: true } } },
+        },
         student: {
           include: {
             guardian: true,
@@ -88,8 +110,11 @@ export class CommunicationActionsService {
           studentId: charge.studentId,
           studentName: charge.student.name,
           studentRut: charge.student.rut,
-          courseId: charge.student.courseId,
-          courseName: charge.student.course?.name ?? 'Sin curso asignado',
+          courseId: charge.enrollment?.course.id ?? charge.student.courseId,
+          courseName:
+            charge.enrollment?.course.name ??
+            charge.student.course?.name ??
+            'Sin curso asignado',
           guardianName: charge.student.guardian.name,
           guardianEmail: email,
           guardianPhone: charge.student.guardian.phone,
@@ -115,8 +140,16 @@ export class CommunicationActionsService {
     );
   }
 
-  async getRemindersPreview(courseId?: number, studentId?: number) {
-    const charges = await this.fetchOverdueCharges(courseId, studentId);
+  async getRemindersPreview(
+    courseId?: number,
+    studentId?: number,
+    academicYearId?: number,
+  ) {
+    const charges = await this.fetchOverdueCharges(
+      courseId,
+      studentId,
+      academicYearId,
+    );
     const previewList = this.groupChargesByStudent(charges);
 
     const totalOverdueAmount = previewList.reduce(
@@ -135,7 +168,11 @@ export class CommunicationActionsService {
   }
 
   async sendPaymentReminders(dto: SendPaymentRemindersDto = {}) {
-    const charges = await this.fetchOverdueCharges(dto.courseId, dto.studentId);
+    const charges = await this.fetchOverdueCharges(
+      dto.courseId,
+      dto.studentId,
+      dto.academicYearId,
+    );
     const studentGroups = this.groupChargesByStudent(charges);
 
     let sent = 0;

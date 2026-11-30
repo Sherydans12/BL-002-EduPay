@@ -31,8 +31,14 @@ export interface StudentAccountStatement {
     totalInvoiced: number;
     totalPaid: number;
     totalOverdue: number;
+    totalPending: number;
   };
-  charges: Array<Charge & { concept: PaymentConcept }>;
+  charges: Array<
+    Charge & {
+      concept: PaymentConcept;
+      enrollment: { academicYear: { id: number; label: string } };
+    }
+  >;
   payments: Array<Payment & { paymentGroup: PaymentGroup | null }>;
   logs: NotificationLog[];
 }
@@ -52,12 +58,20 @@ export class ChargesService {
     private readonly academicYears: AcademicYearsService,
   ) {}
 
-  private enrollmentFeeScope(academicYearId: number): Prisma.AcademicYearWhereInput & { tenantId: string } {
+  private enrollmentFeeScope(
+    academicYearId: number,
+  ): Prisma.AcademicYearWhereInput & { tenantId: string } {
     const tenantId = tenantContext.getStore()?.tenantId;
     if (!tenantId) {
-      throw new ForbiddenException('Selecciona un colegio para configurar sus matrículas.');
+      throw new ForbiddenException(
+        'Selecciona un colegio para configurar sus matrículas.',
+      );
     }
-    return { id: academicYearId, tenantId, status: { in: ['DRAFT', 'ACTIVE'] } };
+    return {
+      id: academicYearId,
+      tenantId,
+      status: { in: ['DRAFT', 'ACTIVE'] },
+    };
   }
 
   async getEnrollmentFeeDraft(academicYearId: number) {
@@ -66,25 +80,39 @@ export class ChargesService {
       where: scope,
       select: { enrollmentFeeDraft: true },
     });
-    if (!year) throw new NotFoundException('Año académico no disponible para cobrar.');
+    if (!year)
+      throw new NotFoundException('Año académico no disponible para cobrar.');
     return { draft: year.enrollmentFeeDraft };
   }
 
-  async saveEnrollmentFeeDraft({ academicYearId, conceptId, amount, dueDate }: PreviewEnrollmentFeesDto) {
+  async saveEnrollmentFeeDraft({
+    academicYearId,
+    conceptId,
+    amount,
+    dueDate,
+  }: PreviewEnrollmentFeesDto) {
     const scope = this.enrollmentFeeScope(academicYearId);
     const concept = await this.prisma.paymentConcept.findFirst({
-      where: { id: conceptId, tenantId: scope.tenantId, isActive: true, deletedAt: null },
+      where: {
+        id: conceptId,
+        tenantId: scope.tenantId,
+        isActive: true,
+        deletedAt: null,
+      },
       select: { name: true },
     });
     if (!concept || !isEnrollmentConcept(concept.name)) {
-      throw new BadRequestException('Selecciona un concepto de matrícula activo.');
+      throw new BadRequestException(
+        'Selecciona un concepto de matrícula activo.',
+      );
     }
     const draft = { conceptId, amount, dueDate };
     const { count } = await this.prisma.academicYear.updateMany({
       where: scope,
       data: { enrollmentFeeDraft: draft },
     });
-    if (!count) throw new NotFoundException('Año académico no disponible para cobrar.');
+    if (!count)
+      throw new NotFoundException('Año académico no disponible para cobrar.');
     return { draft };
   }
 
@@ -104,16 +132,19 @@ export class ChargesService {
             }),
             tx.paymentConcept.findMany({
               where: { tenantId },
-              select: { id: true, name: true, isActive: true },
+              select: { id: true, name: true, isActive: true, deletedAt: true },
             }),
           ]);
           if (!year)
             throw new NotFoundException(
               'Año académico no disponible para cobrar.',
             );
-          const enrollmentConcepts = concepts.filter(({ name }) => isEnrollmentConcept(name));
+          const enrollmentConcepts = concepts.filter(({ name }) =>
+            isEnrollmentConcept(name),
+          );
           const concept = enrollmentConcepts.find(
-            ({ id, isActive }) => id === conceptId && isActive,
+            ({ id, isActive, deletedAt }) =>
+              id === conceptId && isActive && deletedAt === null,
           );
           if (!concept) {
             throw new BadRequestException(
@@ -133,6 +164,7 @@ export class ChargesService {
               studentId: true,
               student: {
                 select: {
+                  guardianId: true,
                   guardian: { select: { tenantId: true, deletedAt: true } },
                 },
               },
@@ -141,7 +173,9 @@ export class ChargesService {
                   tenantId,
                   OR: [
                     { isEnrollmentFee: true },
-                    { conceptId: { in: enrollmentConcepts.map(({ id }) => id) } },
+                    {
+                      conceptId: { in: enrollmentConcepts.map(({ id }) => id) },
+                    },
                   ],
                   deletedAt: null,
                   status: { not: 'CANCELLED' },
@@ -170,6 +204,7 @@ export class ChargesService {
                 dueDate,
                 roster: roster.map(({ id, student, charges }) => [
                   id,
+                  student.guardianId,
                   student.guardian?.tenantId,
                   student.guardian?.deletedAt,
                   charges[0]?.id,
@@ -244,11 +279,7 @@ export class ChargesService {
     tenantId: string,
     academicYearId: number,
   ): Promise<boolean> {
-    const active = await tx.academicYear.findFirst({
-      where: { tenantId, status: 'ACTIVE' },
-      orderBy: [{ startDate: 'desc' }, { id: 'desc' }],
-      select: { id: true },
-    });
+    const active = await this.academicYears.institutionalYear(tenantId, tx);
     return active?.id === academicYearId;
   }
 
@@ -260,6 +291,28 @@ export class ChargesService {
     if (!student) {
       throw new NotFoundException(`Student #${studentId} not found`);
     }
+  }
+
+  private async enrollmentConceptIds(
+    tx: Prisma.TransactionClient,
+    tenantId: string,
+    charges: Array<{ conceptId: number }>,
+  ): Promise<Set<number>> {
+    const ids = new Set(charges.map(({ conceptId }) => conceptId));
+    const concepts = await tx.paymentConcept.findMany({
+      where: { tenantId, id: { in: [...ids] } },
+      select: { id: true, name: true },
+    });
+    if (concepts.length !== ids.size) {
+      throw new BadRequestException(
+        'Uno de los conceptos no pertenece al colegio.',
+      );
+    }
+    return new Set(
+      concepts
+        .filter(({ name }) => isEnrollmentConcept(name))
+        .map(({ id }) => id),
+    );
   }
 
   private resolveStatusFromPaidAmount(
@@ -327,7 +380,11 @@ export class ChargesService {
         deletedAt: null,
         paymentGroup: { is: { deletedAt: null } },
       },
-      select: { id: true, chargeId: true, charge: { select: { enrollmentId: true } } },
+      select: {
+        id: true,
+        chargeId: true,
+        charge: { select: { enrollmentId: true } },
+      },
     });
 
     if (payments.length !== paymentIds.length) {
@@ -339,8 +396,14 @@ export class ChargesService {
     const paymentsById = new Map(
       payments.map((payment) => [payment.id, payment]),
     );
-    if (payments.some(({ charge }) => charge && charge.enrollmentId !== enrollmentId)) {
-      throw new BadRequestException('Hay pagos asociados a una matrícula de otro año.');
+    if (
+      payments.some(
+        ({ charge }) => charge && charge.enrollmentId !== enrollmentId,
+      )
+    ) {
+      throw new BadRequestException(
+        'Hay pagos asociados a una matrícula de otro año.',
+      );
     }
     const touchedChargeIds = new Set<number>();
 
@@ -377,63 +440,81 @@ export class ChargesService {
     academicYearId?: number,
   ) {
     await this.requireStudent(studentId);
-    const enrollment = await this.academicYears.enrollmentFor(
-      this.prisma,
-      studentId,
-      academicYearId,
-    );
+    const result = await this.prisma.$transaction(
+      async (tx) => {
+        const enrollment = await this.academicYears.writableEnrollment(
+          tx,
+          studentId,
+          academicYearId,
+        );
 
-    if (enrollment.financialSetup !== FinancialSetupStatus.PENDING) {
-      throw new BadRequestException(
-        `Student #${studentId} financial plan is already configured for this academic year`,
-      );
-    }
+        if (enrollment.financialSetup !== FinancialSetupStatus.PENDING) {
+          throw new BadRequestException(
+            `Student #${studentId} financial plan is already configured for this academic year`,
+          );
+        }
 
-    const result = await this.prisma.$transaction(async (tx) => {
-      const createdChargeIds: number[] = [];
-
-      for (const charge of dto.charges) {
-        const createdCharge = await tx.charge.create({
-          data: {
-            studentId,
-            enrollmentId: enrollment.id,
-            conceptId: charge.conceptId,
-            amount: charge.amount,
-            dueDate: new Date(charge.dueDate),
-            status: ChargeStatus.PENDING,
-          },
-          select: { id: true },
-        });
-        createdChargeIds.push(createdCharge.id);
-      }
-
-      await this.applyPaymentAllocations(
-        tx,
-        studentId,
-        enrollment.id,
-        dto.paymentAllocations,
-        createdChargeIds,
-      );
-
-      await tx.enrollment.update({
-        where: { id: enrollment.id },
-        data: { financialSetup: FinancialSetupStatus.CONFIGURED },
-      });
-      if (
-        await this.isActiveYear(
+        const enrollmentConcepts = await this.enrollmentConceptIds(
           tx,
           enrollment.tenantId,
-          enrollment.academicYearId,
-        )
-      ) {
-        await tx.student.update({
-          where: { id: studentId },
+          dto.charges,
+        );
+        if (
+          dto.charges.filter(({ conceptId }) =>
+            enrollmentConcepts.has(conceptId),
+          ).length > 1
+        ) {
+          throw new BadRequestException(
+            'El plan admite un cargo de matrícula.',
+          );
+        }
+        const createdChargeIds: number[] = [];
+
+        for (const charge of dto.charges) {
+          const createdCharge = await tx.charge.create({
+            data: {
+              studentId,
+              enrollmentId: enrollment.id,
+              conceptId: charge.conceptId,
+              isEnrollmentFee: enrollmentConcepts.has(charge.conceptId),
+              amount: charge.amount,
+              dueDate: new Date(charge.dueDate),
+              status: ChargeStatus.PENDING,
+            },
+            select: { id: true },
+          });
+          createdChargeIds.push(createdCharge.id);
+        }
+
+        await this.applyPaymentAllocations(
+          tx,
+          studentId,
+          enrollment.id,
+          dto.paymentAllocations,
+          createdChargeIds,
+        );
+
+        await tx.enrollment.update({
+          where: { id: enrollment.id },
           data: { financialSetup: FinancialSetupStatus.CONFIGURED },
         });
-      }
+        if (
+          await this.isActiveYear(
+            tx,
+            enrollment.tenantId,
+            enrollment.academicYearId,
+          )
+        ) {
+          await tx.student.update({
+            where: { id: studentId },
+            data: { financialSetup: FinancialSetupStatus.CONFIGURED },
+          });
+        }
 
-      return createdChargeIds.length;
-    });
+        return createdChargeIds.length;
+      },
+      { isolationLevel: 'Serializable' },
+    );
 
     return {
       message: 'Financial plan configured successfully',
@@ -480,7 +561,12 @@ export class ChargesService {
           deletedAt: null,
           ...(enrollmentId !== undefined ? { enrollmentId } : {}),
         },
-        include: { concept: true },
+        include: {
+          concept: true,
+          enrollment: {
+            select: { academicYear: { select: { id: true, label: true } } },
+          },
+        },
         orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.payment.findMany({
@@ -496,7 +582,23 @@ export class ChargesService {
         orderBy: [{ paymentDate: 'asc' }, { id: 'asc' }],
       }),
       this.prisma.notificationLog.findMany({
-        where: { studentId, deletedAt: null },
+        where: {
+          studentId,
+          deletedAt: null,
+          ...(enrollmentId === undefined
+            ? {}
+            : {
+                paymentGroup: {
+                  payments: {
+                    some: {
+                      studentId,
+                      deletedAt: null,
+                      charge: { enrollmentId },
+                    },
+                  },
+                },
+              }),
+        },
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 5,
       }),
@@ -506,7 +608,8 @@ export class ChargesService {
     today.setHours(0, 0, 0, 0);
 
     const totalInvoiced = charges.reduce(
-      (total, charge) => total + charge.amount,
+      (total, charge) =>
+        total + (charge.status === ChargeStatus.CANCELLED ? 0 : charge.amount),
       0,
     );
     const totalPaid = payments.reduce(
@@ -524,9 +627,17 @@ export class ChargesService {
 
       return total + Math.max(charge.amount - charge.paidAmount, 0);
     }, 0);
+    const totalPending = charges.reduce(
+      (total, charge) =>
+        charge.status === ChargeStatus.CANCELLED ||
+        charge.status === ChargeStatus.PAID
+          ? total
+          : total + Math.max(charge.amount - charge.paidAmount, 0),
+      0,
+    );
 
     return {
-      summary: { totalInvoiced, totalPaid, totalOverdue },
+      summary: { totalInvoiced, totalPaid, totalOverdue, totalPending },
       charges,
       payments,
       logs,
@@ -539,121 +650,163 @@ export class ChargesService {
     academicYearId?: number,
   ) {
     await this.requireStudent(studentId);
-    const enrollment = await this.academicYears.enrollmentFor(
-      this.prisma,
-      studentId,
-      academicYearId,
-    );
-
-    if (enrollment.financialSetup !== FinancialSetupStatus.CONFIGURED) {
-      throw new BadRequestException(
-        `Student #${studentId} financial plan is not configured for this academic year`,
-      );
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      // Only this year's charges: editing the 2027 plan never touches 2026.
-      const currentCharges = await tx.charge.findMany({
-        where: { studentId, enrollmentId: enrollment.id, deletedAt: null },
-        orderBy: { dueDate: 'asc' },
-      });
-
-      const payloadChargeIds = new Set(
-        dto.charges
-          .map((charge) => charge.id)
-          .filter((id): id is number => typeof id === 'number'),
-      );
-
-      const chargesToDelete = currentCharges.filter(
-        (charge) => !payloadChargeIds.has(charge.id),
-      );
-
-      if (
-        chargesToDelete.some((charge) => charge.paidAmount > 0 || charge.status === ChargeStatus.PAID || charge.isEnrollmentFee)
-      ) {
-        throw new BadRequestException(
-          'Conserva los cargos de matrícula y las cuotas que ya tienen pagos.',
+    return this.prisma.$transaction(
+      async (tx) => {
+        const enrollment = await this.academicYears.writableEnrollment(
+          tx,
+          studentId,
+          academicYearId,
         );
-      }
 
-      const deletedAt = new Date();
-      if (chargesToDelete.length > 0) {
-        await tx.charge.updateMany({
-          where: { id: { in: chargesToDelete.map((charge) => charge.id) } },
-          data: { deletedAt },
+        if (enrollment.financialSetup !== FinancialSetupStatus.CONFIGURED) {
+          throw new BadRequestException(
+            `Student #${studentId} financial plan is not configured for this academic year`,
+          );
+        }
+
+        // Only this year's charges: editing the 2027 plan never touches 2026.
+        const currentCharges = await tx.charge.findMany({
+          where: { studentId, enrollmentId: enrollment.id, deletedAt: null },
+          orderBy: { dueDate: 'asc' },
         });
-      }
 
-      const currentChargesById = new Map(
-        currentCharges.map((charge) => [charge.id, charge]),
-      );
-      const chargeIdsByPayloadIndex: number[] = [];
+        const payloadChargeIds = new Set(
+          dto.charges
+            .map((charge) => charge.id)
+            .filter((id): id is number => typeof id === 'number'),
+        );
 
-      for (const [index, payloadCharge] of dto.charges.entries()) {
-        if (!payloadCharge.id) {
-          const createdCharge = await tx.charge.create({
+        const chargesToDelete = currentCharges.filter(
+          (charge) => !payloadChargeIds.has(charge.id),
+        );
+
+        if (
+          chargesToDelete.some(
+            (charge) =>
+              charge.paidAmount > 0 ||
+              charge.status === ChargeStatus.PAID ||
+              charge.isEnrollmentFee,
+          )
+        ) {
+          throw new BadRequestException(
+            'Conserva los cargos de matrícula y las cuotas que ya tienen pagos.',
+          );
+        }
+
+        const deletedAt = new Date();
+        if (chargesToDelete.length > 0) {
+          await tx.charge.updateMany({
+            where: { id: { in: chargesToDelete.map((charge) => charge.id) } },
+            data: { deletedAt },
+          });
+        }
+
+        const currentChargesById = new Map(
+          currentCharges.map((charge) => [charge.id, charge]),
+        );
+        const enrollmentConcepts = await this.enrollmentConceptIds(
+          tx,
+          enrollment.tenantId,
+          dto.charges,
+        );
+        if (
+          dto.charges.filter(
+            ({ id, conceptId }) =>
+              enrollmentConcepts.has(conceptId) &&
+              (!id ||
+                currentChargesById.get(id)?.status !== ChargeStatus.CANCELLED),
+          ).length > 1
+        )
+          throw new BadRequestException(
+            'El plan admite un cargo de matrícula vigente.',
+          );
+        const chargeIdsByPayloadIndex: number[] = [];
+
+        for (const [index, payloadCharge] of dto.charges.entries()) {
+          if (!payloadCharge.id) {
+            const createdCharge = await tx.charge.create({
+              data: {
+                studentId,
+                enrollmentId: enrollment.id,
+                conceptId: payloadCharge.conceptId,
+                isEnrollmentFee: enrollmentConcepts.has(
+                  payloadCharge.conceptId,
+                ),
+                amount: payloadCharge.amount,
+                dueDate: new Date(payloadCharge.dueDate),
+                status: ChargeStatus.PENDING,
+              },
+              select: { id: true },
+            });
+            chargeIdsByPayloadIndex[index] = createdCharge.id;
+            continue;
+          }
+
+          const currentCharge = currentChargesById.get(payloadCharge.id);
+          if (!currentCharge) {
+            throw new BadRequestException(
+              `Charge #${payloadCharge.id} no pertenece al alumno o fue eliminada`,
+            );
+          }
+          if (
+            currentCharge.isEnrollmentFee &&
+            payloadCharge.conceptId !== currentCharge.conceptId
+          ) {
+            throw new BadRequestException(
+              'El cargo de matrícula debe conservar su concepto.',
+            );
+          }
+
+          if (payloadCharge.amount < currentCharge.paidAmount) {
+            throw new BadRequestException(
+              'El monto de la cuota no puede ser menor al monto ya pagado',
+            );
+          }
+
+          await tx.charge.update({
+            where: { id: currentCharge.id },
             data: {
-              studentId,
-              enrollmentId: enrollment.id,
               conceptId: payloadCharge.conceptId,
+              isEnrollmentFee:
+                currentCharge.isEnrollmentFee ||
+                enrollmentConcepts.has(payloadCharge.conceptId),
               amount: payloadCharge.amount,
               dueDate: new Date(payloadCharge.dueDate),
-              status: ChargeStatus.PENDING,
             },
-            select: { id: true },
           });
-          chargeIdsByPayloadIndex[index] = createdCharge.id;
-          continue;
+          chargeIdsByPayloadIndex[index] = currentCharge.id;
         }
 
-        const currentCharge = currentChargesById.get(payloadCharge.id);
-        if (!currentCharge) {
-          throw new BadRequestException(
-            `Charge #${payloadCharge.id} no pertenece al alumno o fue eliminada`,
-          );
-        }
-        if (currentCharge.isEnrollmentFee && payloadCharge.conceptId !== currentCharge.conceptId) {
-          throw new BadRequestException('El cargo de matrícula debe conservar su concepto.');
-        }
+        await this.applyPaymentAllocations(
+          tx,
+          studentId,
+          enrollment.id,
+          dto.paymentAllocations,
+          chargeIdsByPayloadIndex,
+        );
+        await this.recalculateCharges(tx, chargeIdsByPayloadIndex);
 
-        if (payloadCharge.amount < currentCharge.paidAmount) {
-          throw new BadRequestException(
-            'El monto de la cuota no puede ser menor al monto ya pagado',
-          );
-        }
-
-        await tx.charge.update({
-          where: { id: currentCharge.id },
-          data: {
-            conceptId: payloadCharge.conceptId,
-            amount: payloadCharge.amount,
-            dueDate: new Date(payloadCharge.dueDate),
-          },
+        return tx.charge.findMany({
+          where: { studentId, enrollmentId: enrollment.id, deletedAt: null },
+          include: { concept: true },
+          orderBy: { dueDate: 'asc' },
         });
-        chargeIdsByPayloadIndex[index] = currentCharge.id;
-      }
-
-      await this.applyPaymentAllocations(
-        tx,
-        studentId,
-        enrollment.id,
-        dto.paymentAllocations,
-        chargeIdsByPayloadIndex,
-      );
-      await this.recalculateCharges(tx, chargeIdsByPayloadIndex);
-
-      return tx.charge.findMany({
-        where: { studentId, enrollmentId: enrollment.id, deletedAt: null },
-        include: { concept: true },
-        orderBy: { dueDate: 'asc' },
-      });
-    });
+      },
+      { isolationLevel: 'Serializable' },
+    );
   }
 
-  findPendingByStudent(studentId: number) {
+  async findPendingByStudent(studentId: number, academicYearId?: number) {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await this.academicYears.requireYear(academicYearId);
     return this.prisma.charge.findMany({
       where: {
         studentId,
+        ...(year
+          ? { enrollment: { academicYearId: year.id, tenantId: year.tenantId } }
+          : {}),
         deletedAt: null,
         status: {
           in: [
@@ -663,7 +816,12 @@ export class ChargesService {
           ],
         },
       },
-      include: { concept: true },
+      include: {
+        concept: true,
+        enrollment: {
+          select: { academicYear: { select: { id: true, label: true } } },
+        },
+      },
       orderBy: { dueDate: 'asc' },
     });
   }

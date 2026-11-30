@@ -226,7 +226,7 @@ export default function DashboardPage() {
         <div className="glass rounded-2xl border border-blue-500/30 bg-blue-500/5 p-5 shadow-lg relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-blue-300">
-              Recaudado Año Actual
+              Recaudado en el año calendario
             </span>
             <span className="rounded-xl bg-blue-500/20 p-2 text-blue-400">
               <Receipt className="size-4" />
@@ -336,8 +336,8 @@ export default function DashboardPage() {
                 />
                 <Tooltip
                   cursor={{ fill: "rgba(255,255,255,0.04)" }}
-                  formatter={(value: number) => [
-                    formatCLP(value),
+                  formatter={(value) => [
+                    typeof value === "number" ? formatCLP(value) : "—",
                     "Recaudado en caja",
                   ]}
                   contentStyle={{

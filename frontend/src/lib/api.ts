@@ -1,4 +1,5 @@
 import { getActiveTenantId } from "@/lib/tenant-store";
+import { selectedAcademicYearId } from "@/lib/academic-year-selection";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
@@ -232,14 +233,7 @@ export type GuardianPayload = Partial<
 
 /** Respuesta de GET /courses/:id (incluye alumnos activos con apoderado) */
 export interface CourseWithStudents extends Course {
-  students: Array<{
-    id: number;
-    rut: string;
-    name: string;
-    courseId: number;
-    guardianId: number;
-    guardian: Guardian;
-  }>;
+  students: Array<Omit<Student, "course" | "integrationReady" | "overdueDebt">>;
 }
 
 export type StudentStatus = "ACTIVE" | "INACTIVE" | "GRADUATED";
@@ -255,6 +249,7 @@ export interface Student {
   integrationReady: boolean;
   status: StudentStatus;
   financialSetup: FinancialSetupStatus;
+  enrollmentStatus?: "ACTIVE" | "INACTIVE";
   yearBilling?: { enrollmentFeeCount: number; monthlyCount: number };
   overdueDebt: number;
   courseId: number;
@@ -327,6 +322,7 @@ export type PaymentMethod =
   "CASH" | "DEBIT" | "CREDIT" | "CHECK" | "TRANSFER" | "WEBPAY";
 
 export interface Charge {
+  enrollment?: { academicYear: { id: number; label: string } };
   id: number;
   studentId: number;
   conceptId: number;
@@ -344,6 +340,7 @@ export interface Charge {
 
 export interface Payment {
   id: number;
+  charge?: { enrollment: { academicYearId: number; course: Course; academicYear: { label: string } } } | null;
   amount: number;
   method: string;
   paymentDate: string;
@@ -369,6 +366,7 @@ export interface Payment {
 
 export interface PaymentGroup {
   id: number;
+  periodAmount?: number;
   buyOrder?: string | null;
   totalAmount: number;
   method: PaymentMethod;
@@ -539,6 +537,7 @@ export type AccountStatementPayment = Omit<Payment, "paymentGroup"> & {
 
 export interface StudentAccountStatement {
   summary: {
+    totalPending?: number;
     totalInvoiced: number;
     totalPaid: number;
     totalOverdue: number;
@@ -608,16 +607,21 @@ export interface CourseSummary {
 }
 
 // ─── Courses ──────────────────────────────────────────────────
+function appendAcademicYear(params: URLSearchParams, id: number | null | undefined = selectedAcademicYearId()) {
+  if (id != null) params.set("academicYearId", String(id));
+  return params.size ? `?${params.toString()}` : "";
+}
+
 export const coursesApi = {
-  getAll: (page?: number, limit?: number, search?: string) => {
+  getAll: (page?: number, limit?: number, search?: string, academicYearId?: number | null) => {
     const params = new URLSearchParams();
     if (page) params.set("page", page.toString());
     if (limit) params.set("limit", limit.toString());
     if (search?.trim()) params.set("search", search.trim());
-    const query = params.toString() ? `?${params.toString()}` : "";
+    const query = appendAcademicYear(params, academicYearId);
     return request<PaginatedResponse<CourseWithStats>>(`/courses${query}`);
   },
-  getOne: (id: number) => request<CourseWithStudents>(`/courses/${id}`),
+  getOne: (id: number) => request<CourseWithStudents>(`/courses/${id}${financialYearQuery(selectedAcademicYearId())}`),
   create: (data: { name: string }) =>
     request<Course>("/courses", {
       method: "POST",
@@ -630,7 +634,7 @@ export const coursesApi = {
     }),
   delete: (id: number) =>
     request<Course>(`/courses/${id}`, { method: "DELETE" }),
-  export: () => requestBlob("/courses/export"),
+  export: () => requestBlob(`/courses/export${financialYearQuery(selectedAcademicYearId())}`),
 };
 
 // ─── Guardians ────────────────────────────────────────────────
@@ -662,7 +666,7 @@ export const guardiansApi = {
 // ─── Students ─────────────────────────────────────────────────
 export type StudentsListParams = {
   courseId?: number;
-  academicYearId?: number;
+  academicYearId?: number | null;
   /** Hermanos de una familia: alumnos del apoderado indicado. */
   guardianId?: number;
   status?: StudentStatus;
@@ -675,13 +679,12 @@ export const studentsApi = {
   getAll: (params?: StudentsListParams) => {
     const qs = new URLSearchParams();
     if (params?.courseId) qs.set("courseId", params.courseId.toString());
-    if (params?.academicYearId) qs.set("academicYearId", params.academicYearId.toString());
     if (params?.guardianId) qs.set("guardianId", params.guardianId.toString());
     if (params?.status) qs.set("status", params.status);
     if (params?.page) qs.set("page", params.page.toString());
     if (params?.limit) qs.set("limit", params.limit.toString());
     if (params?.search?.trim()) qs.set("search", params.search.trim());
-    const query = qs.toString() ? `?${qs.toString()}` : "";
+    const query = appendAcademicYear(qs, params?.academicYearId);
     return request<PaginatedResponse<Student>>(`/students${query}`);
   },
   getOne: (id: number) => request<Student>(`/students/${id}`),
@@ -698,8 +701,9 @@ export const studentsApi = {
   delete: (id: number) =>
     request<Student>(`/students/${id}`, { method: "DELETE" }),
   export: (courseId?: number) => {
-    const params = courseId ? `?courseId=${courseId}` : "";
-    return requestBlob(`/students/export${params}`);
+    const params = new URLSearchParams();
+    if (courseId) params.set("courseId", String(courseId));
+    return requestBlob(`/students/export${appendAcademicYear(params)}`);
   },
   getNameReviewQueue: () =>
     request<{ data: PendingStudentReviewItem[]; meta: { pendingCount: number } }>(
@@ -750,8 +754,8 @@ export const academicAuthorityApi = {
 
 // ─── Payments ─────────────────────────────────────────────────
 export const paymentsApi = {
-  getAll: (params?: Record<string, string>) => {
-    const query = params ? `?${new URLSearchParams(params).toString()}` : "";
+  getAll: (params?: Record<string, string>, academicYearId?: number | null) => {
+    const query = appendAcademicYear(new URLSearchParams(params), academicYearId);
     return request<PaginatedResponse<Payment>>(`/payments${query}`);
   },
   getGroups: (params?: {
@@ -763,8 +767,8 @@ export const paymentsApi = {
     courseId?: string;
     method?: PaymentMethod;
     isBoletaPending?: string;
-  }) => {
-    const query = params ? `?${new URLSearchParams(params).toString()}` : "";
+  }, academicYearId?: number | null) => {
+    const query = appendAcademicYear(new URLSearchParams(params), academicYearId);
     return request<PaginatedResponse<PaymentGroup>>(`/payments/groups${query}`);
   },
   getOne: (id: number) => request<Payment>(`/payments/${id}`),
@@ -823,11 +827,11 @@ export const paymentsApi = {
     const params = new URLSearchParams();
     if (dateFrom) params.set("dateFrom", dateFrom);
     if (dateTo) params.set("dateTo", dateTo);
-    const query = params.toString() ? `?${params.toString()}` : "";
+    const query = appendAcademicYear(params);
     return request<CourseSummary[]>(`/payments/summary/by-course${query}`);
   },
-  export: (params?: Record<string, string>) => {
-    const query = params ? `?${new URLSearchParams(params).toString()}` : "";
+  export: (params?: Record<string, string>, academicYearId?: number | null) => {
+    const query = appendAcademicYear(new URLSearchParams(params), academicYearId);
     return requestBlob(`/payments/export${query}`);
   },
 };
@@ -871,7 +875,7 @@ export const communicationsApi = {
       params.set("courseId", String(filters.courseId));
     if (filters.studentId != null)
       params.set("studentId", String(filters.studentId));
-    const query = params.size > 0 ? `?${params.toString()}` : "";
+    const query = appendAcademicYear(params);
     return request<RemindersPreviewResponse>(
       `/v1/communications/reminders/preview${query}`,
     );
@@ -887,7 +891,7 @@ export const communicationsApi = {
       skipped: number;
     }>("/v1/communications/reminders", {
       method: "POST",
-      body: JSON.stringify(data),
+      body: JSON.stringify({ ...data, academicYearId: selectedAcademicYearId() }),
     }),
   sendCustom: (data: SendCustomCommunicationInput) =>
     request<{ success: boolean; message: string }>("/v1/communications/custom", {
@@ -905,6 +909,8 @@ export const communicationsApi = {
       body: JSON.stringify(data),
     }),
 };
+
+type RevenueTrendItem = { month: string; total: number };
 
 export interface DashboardTopCourse {
   courseId: number;
@@ -959,7 +965,7 @@ export interface FinancialDashboard {
 }
 
 export const analyticsApi = {
-  getDashboard: () => request<FinancialDashboard>("/analytics/dashboard"),
+  getDashboard: () => request<FinancialDashboard>(`/analytics/dashboard${financialYearQuery(selectedAcademicYearId())}`),
 };
 
 // ─── Charges / Accounts Receivable ───────────────────────────
@@ -981,8 +987,18 @@ export type EnrollmentFeePreview = {
   issuedCount: number;
 };
 
+export type AcademicYear = {
+  id: number;
+  label: string;
+  startDate: string;
+  endDate: string;
+  status: "DRAFT" | "ACTIVE" | "CLOSED" | "ARCHIVED";
+  isInstitutional?: boolean;
+};
+
 export const academicYearsApi = {
-  getAll: () => request<Array<{ id: number; label: string; startDate: string; status: "DRAFT" | "ACTIVE" | "CLOSED" | "ARCHIVED" }>>("/academic-years"),
+  getAll: () => request<AcademicYear[]>("/academic-years", { cache: "no-store" }),
+  sync: () => request<{ synchronized: number }>("/academic-years/sync", { method: "POST" }),
 };
 
 function financialYearQuery(academicYearId?: number) {
@@ -1009,22 +1025,22 @@ export const chargesApi = {
       method: "POST",
       body: JSON.stringify(data),
     }),
-  setupFinancialPlan: (studentId: number, data: SetupFinancialPlanDto, academicYearId?: number) =>
+  setupFinancialPlan: (studentId: number, data: SetupFinancialPlanDto, academicYearId = selectedAcademicYearId()) =>
     request<{ message: string; count: number }>(`/charges/setup/${studentId}${financialYearQuery(academicYearId)}`, {
       method: "POST",
       body: JSON.stringify(data),
     }),
-  getPlan: (studentId: number, academicYearId?: number) =>
+  getPlan: (studentId: number, academicYearId = selectedAcademicYearId()) =>
     request<Charge[]>(`/charges/plan/${studentId}${financialYearQuery(academicYearId)}`),
-  updateFinancialPlan: (studentId: number, data: UpdateFinancialPlanDto, academicYearId?: number) =>
+  updateFinancialPlan: (studentId: number, data: UpdateFinancialPlanDto, academicYearId = selectedAcademicYearId()) =>
     request<Charge[]>(`/charges/plan/${studentId}${financialYearQuery(academicYearId)}`, {
       method: "PUT",
       body: JSON.stringify(data),
     }),
-  getPendingCharges: (studentId: number) =>
-    request<Charge[]>(`/charges/pending/${studentId}`),
-  getAccountStatement: (studentId: number) =>
-    request<StudentAccountStatement>(`/charges/statement/${studentId}`),
+  getPendingCharges: (studentId: number, academicYearId: number | null | undefined = selectedAcademicYearId()) =>
+    request<Charge[]>(`/charges/pending/${studentId}${financialYearQuery(academicYearId ?? undefined)}`),
+  getAccountStatement: (studentId: number, academicYearId: number | null | undefined = selectedAcademicYearId()) =>
+    request<StudentAccountStatement>(`/charges/statement/${studentId}${financialYearQuery(academicYearId ?? undefined)}`),
 };
 
 // ─── Payment Concepts ─────────────────────────────────────────
@@ -1141,7 +1157,7 @@ export const reportsApi = {
     if (params.courseId != null) q.set("courseId", String(params.courseId));
     if (params.status && params.status !== "ALL") q.set("status", params.status);
     if (params.search?.trim()) q.set("search", params.search.trim());
-    const query = q.size > 0 ? `?${q.toString()}` : "";
+    const query = appendAcademicYear(q);
     return request<SchoolFeeMatrixResponse>(`/reports/matrix${query}`);
   },
   getSummary: (startDate?: string, endDate?: string, courseId?: string) => {
@@ -1149,7 +1165,7 @@ export const reportsApi = {
     if (startDate) params.set("startDate", startDate);
     if (endDate) params.set("endDate", endDate);
     if (courseId) params.set("courseId", courseId);
-    const query = params.toString() ? `?${params.toString()}` : "";
+    const query = appendAcademicYear(params);
     return request<ReportSummary>(`/reports/summary${query}`);
   },
   export: (params: FilterReportsParams = {}) => {
@@ -1159,14 +1175,14 @@ export const reportsApi = {
     if (params.courseId) search.set("courseId", params.courseId);
     if (params.studentId) search.set("studentId", params.studentId);
     if (params.year != null) search.set("year", String(params.year));
-    const query = search.size > 0 ? `?${search.toString()}` : "";
+    const query = appendAcademicYear(search);
     return requestBlob(`/reports/export${query}`);
   },
   getRevenueTrend: (months = 12) =>
     request<RevenueTrendItem[]>(
-      `/reports/dashboard/revenue-trend?months=${months}`,
+      `/reports/dashboard/revenue-trend${appendAcademicYear(new URLSearchParams({ months: String(months) }))}`,
     ),
-  monthly: () => requestBlob("/reports/monthly"),
+  monthly: () => requestBlob(`/reports/monthly${financialYearQuery(selectedAcademicYearId())}`),
 };
 
 // ─── Tenants ──────────────────────────────────────────────────

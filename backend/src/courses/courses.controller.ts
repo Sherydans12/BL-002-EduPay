@@ -50,8 +50,12 @@ export class CoursesController {
       'Exportar todos los cursos a XLSX (una hoja por curso con alumnos y datos de apoderado)',
   })
   @ApiResponse({ status: 200, description: 'Archivo XLSX descargado' })
-  async exportXlsx(@Res() res: Response) {
-    const buffer = await this.coursesService.exportToXlsx();
+  async exportXlsx(
+    @Res() res: Response,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
+  ) {
+    const buffer = await this.coursesService.exportToXlsx(academicYearId);
     const date = new Date().toISOString().split('T')[0];
     res.set({
       'Content-Type':
@@ -81,10 +85,17 @@ export class CoursesController {
     @Query('search') search: string | undefined,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(50), ParseIntPipe) limit: number,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
   ) {
     const trimmed = search?.trim();
     assertPageLimit(page, limit);
-    return this.coursesService.findAll(page, limit, trimmed || undefined);
+    return this.coursesService.findAll(
+      page,
+      limit,
+      trimmed || undefined,
+      academicYearId,
+    );
   }
 
   @Get(':id')
@@ -96,8 +107,12 @@ export class CoursesController {
     description: 'Curso encontrado con detalle de alumnos',
   })
   @ApiResponse({ status: 404, description: 'Curso no encontrado' })
-  findOne(@Param('id', ParseIntPipe) id: number) {
-    return this.coursesService.findOne(id);
+  findOne(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
+  ) {
+    return this.coursesService.findOne(id, academicYearId);
   }
 
   @Put(':id')

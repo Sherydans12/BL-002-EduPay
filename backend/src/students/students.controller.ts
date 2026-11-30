@@ -102,9 +102,14 @@ export class StudentsController {
   async exportXlsx(
     @Query('courseId') courseId: string | undefined,
     @Res() res: Response,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
   ) {
     const parsedCourseId = courseId ? Number(courseId) : undefined;
-    const buffer = await this.studentsService.exportToXlsx(parsedCourseId);
+    const buffer = await this.studentsService.exportToXlsx(
+      parsedCourseId,
+      academicYearId,
+    );
     const date = new Date().toISOString().split('T')[0];
     res.set({
       'Content-Type':

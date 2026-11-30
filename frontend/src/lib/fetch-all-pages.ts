@@ -10,11 +10,11 @@ function lastPage(meta: { lastPage?: number; totalPages?: number }): number {
   return meta.lastPage ?? meta.totalPages ?? 1;
 }
 
-export async function fetchAllCourses(): Promise<Course[]> {
+export async function fetchAllCourses(academicYearId?: number | null): Promise<Course[]> {
   const all: Course[] = [];
   let page = 1;
   for (;;) {
-    const res = await coursesApi.getAll(page, PAGE_LIMIT);
+    const res = await coursesApi.getAll(page, PAGE_LIMIT, undefined, academicYearId);
     all.push(...res.data);
     const lp = lastPage(res.meta);
     if (page >= lp || res.data.length === 0) break;

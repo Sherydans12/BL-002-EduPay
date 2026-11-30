@@ -3,6 +3,11 @@ import { Type } from 'class-transformer';
 import { IsInt, IsOptional } from 'class-validator';
 
 export class SendPaymentRemindersDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  academicYearId?: number;
+
   @ApiPropertyOptional({
     description: 'Filtrar recordatorios por ID de curso',
     example: 1,

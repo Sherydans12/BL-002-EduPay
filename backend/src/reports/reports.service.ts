@@ -16,6 +16,10 @@ import {
   type StudentMatrixItem,
 } from '../common/excel/reports-workbook.export';
 import { Prisma } from '@prisma/client';
+import {
+  paymentAcademicYearWhere,
+  requireAcademicYear,
+} from '../academic-years/academic-years.service';
 import { classifyChargeSlot } from '../common/concepts/concept-classifier.helper';
 
 @Injectable()
@@ -25,7 +29,16 @@ export class ReportsService {
     private readonly paymentsService: PaymentsService,
   ) {}
 
-  async getSummary(startDate?: string, endDate?: string, courseId?: string) {
+  async getSummary(
+    startDate?: string,
+    endDate?: string,
+    courseId?: string,
+    academicYearId?: number,
+  ) {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
     const where: Prisma.PaymentWhereInput = {
       deletedAt: null,
       paymentGroup: { is: { deletedAt: null } },
@@ -41,7 +54,12 @@ export class ReportsService {
       }
     }
 
-    if (courseId) {
+    if (year) {
+      Object.assign(
+        where,
+        paymentAcademicYearWhere(year, courseId ? Number(courseId) : undefined),
+      );
+    } else if (courseId) {
       where.student = {
         deletedAt: null,
         courseId: Number(courseId),
@@ -76,7 +94,12 @@ export class ReportsService {
 
   async getRevenueTrend(
     months = 12,
+    academicYearId?: number,
   ): Promise<{ month: string; total: number }[]> {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
     const now = new Date();
     const startDate = new Date(
       now.getFullYear(),
@@ -89,7 +112,9 @@ export class ReportsService {
         deletedAt: null,
         paymentGroup: { is: { deletedAt: null } },
         paymentDate: { gte: startDate },
-        student: { deletedAt: null },
+        ...(year
+          ? paymentAcademicYearWhere(year)
+          : { student: { deletedAt: null } }),
       },
       select: { paymentDate: true, amount: true },
     });
@@ -118,67 +143,102 @@ export class ReportsService {
     courseId?: number,
     statusFilter?: string,
     search?: string,
+    academicYearId?: number,
+    studentId?: number,
   ): Promise<SchoolFeeMatrixExportData> {
     const now = new Date();
-    const courses = await this.prisma.course.findMany({
+    const period =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
+    if (period) year = period.startDate.getUTCFullYear();
+    const studentWhere = {
+      deletedAt: null,
+      ...(studentId ? { id: studentId } : {}),
+      ...(search?.trim()
+        ? {
+            OR: [
+              {
+                name: { contains: search.trim(), mode: 'insensitive' as const },
+              },
+              {
+                rut: { contains: search.trim(), mode: 'insensitive' as const },
+              },
+              {
+                guardian: {
+                  name: {
+                    contains: search.trim(),
+                    mode: 'insensitive' as const,
+                  },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+    const studentFields = {
+      id: true,
+      name: true,
+      rut: true,
+      guardian: { select: { name: true, phone: true, email: true } },
+    } as const;
+    const chargeQuery = {
       where: {
         deletedAt: null,
-        ...(courseId ? { id: courseId } : {}),
+        ...(period ? { status: { not: 'CANCELLED' as const } } : {}),
       },
       select: {
         id: true,
-        name: true,
-        students: {
+        amount: true,
+        paidAmount: true,
+        dueDate: true,
+        status: true,
+        isEnrollmentFee: true,
+        concept: { select: { id: true, name: true } },
+      },
+      orderBy: [{ dueDate: 'asc' as const }, { id: 'asc' as const }],
+    };
+    const courseWhere = {
+      deletedAt: null,
+      ...(courseId ? { id: courseId } : {}),
+    };
+    const courseFields = { id: true, name: true } as const;
+    const courses = period
+      ? await this.prisma.course.findMany({
           where: {
-            deletedAt: null,
-            ...(search?.trim()
-              ? {
-                  OR: [
-                    { name: { contains: search.trim(), mode: 'insensitive' } },
-                    { rut: { contains: search.trim(), mode: 'insensitive' } },
-                    {
-                      guardian: {
-                        name: {
-                          contains: search.trim(),
-                          mode: 'insensitive',
-                        },
-                      },
-                    },
-                  ],
-                }
-              : {}),
+            ...courseWhere,
+            tenantId: period.tenantId,
+            academicYearId: period.id,
           },
           select: {
-            id: true,
-            name: true,
-            rut: true,
-            guardian: {
-              select: {
-                name: true,
-                phone: true,
-                email: true,
+            ...courseFields,
+            enrollments: {
+              where: {
+                tenantId: period.tenantId,
+                academicYearId: period.id,
+                student: studentWhere,
               },
-            },
-            charges: {
-              where: { deletedAt: null },
               select: {
-                id: true,
-                amount: true,
-                paidAmount: true,
-                dueDate: true,
-                status: true,
-                concept: {
-                  select: { id: true, name: true },
-                },
+                student: { select: studentFields },
+                charges: chargeQuery,
               },
-              orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
+              orderBy: [{ student: { name: 'asc' } }, { studentId: 'asc' }],
             },
           },
-          orderBy: [{ name: 'asc' }, { id: 'asc' }],
-        },
-      },
-      orderBy: { name: 'asc' },
-    });
+          orderBy: { name: 'asc' },
+        })
+      : await this.prisma.course.findMany({
+          where: courseWhere,
+          select: {
+            ...courseFields,
+            students: {
+              where: studentWhere,
+              select: { ...studentFields, charges: chargeQuery },
+              orderBy: [{ name: 'asc' }, { id: 'asc' }],
+            },
+          },
+          orderBy: { name: 'asc' },
+        });
 
     const courseGroups: CourseMatrixGroup[] = [];
     let totalInvoiced = 0;
@@ -198,7 +258,14 @@ export class ReportsService {
       let courseMorosos = 0;
       let courseSaldoAFavor = 0;
 
-      for (const student of course.students) {
+      const roster =
+        'enrollments' in course
+          ? course.enrollments.map(({ student, charges }) => ({
+              ...student,
+              charges,
+            }))
+          : course.students;
+      for (const student of roster) {
         totalStudents++;
         const emptyQuota = (): FeeQuotaItem => ({
           status: 'NONE',
@@ -230,14 +297,17 @@ export class ReportsService {
           studentPaid += charge.paidAmount;
           const pending = Math.max(charge.amount - charge.paidAmount, 0);
 
+          const overdue =
+            pending > 0 &&
+            (charge.dueDate <= now || charge.status === 'OVERDUE');
+          if (overdue) studentOverdue += pending;
           let status: FeeQuotaStatus = 'NONE';
           if (charge.paidAmount >= charge.amount || charge.status === 'PAID') {
             status = 'PAID';
           } else if (charge.paidAmount > 0) {
             status = 'PARTIAL';
-          } else if (charge.dueDate <= now || charge.status === 'OVERDUE') {
+          } else if (overdue) {
             status = 'OVERDUE';
-            studentOverdue += pending;
           } else {
             status = 'PENDING';
           }
@@ -249,7 +319,9 @@ export class ReportsService {
             dueDate: charge.dueDate ? charge.dueDate.toISOString() : null,
           };
 
-          const slot = classifyChargeSlot(charge.concept?.name, charge.dueDate);
+          const slot = charge.isEnrollmentFee
+            ? 'matricula'
+            : classifyChargeSlot(charge.concept?.name, charge.dueDate);
 
           if (slot !== 'otro' && quotas[slot]) {
             quotas[slot] = item;
@@ -329,7 +401,7 @@ export class ReportsService {
         subtotalInvoiced: courseInvoiced,
         subtotalPaid: coursePaid,
         subtotalPending: coursePending,
-        totalStudents: course.students.length,
+        totalStudents: roster.length,
         alDiaCount: courseAlDia,
         morosoCount: courseMorosos,
         saldoAFavorCount: courseSaldoAFavor,
@@ -355,10 +427,18 @@ export class ReportsService {
   }
 
   async exportToXlsx(filters: FilterPaymentsDto): Promise<Buffer> {
-    const { dateFrom, dateTo, courseId, studentId, year } = filters;
+    const { dateFrom, dateTo, courseId, studentId, year, academicYearId } =
+      filters;
     const [groups, matrixData] = await Promise.all([
-      this.paymentsService.findAllGroupsForExport(filters),
-      this.getSchoolFeeMatrix(year ?? new Date().getFullYear(), courseId),
+      this.paymentsService.findAllGroupsForExport(filters, true),
+      this.getSchoolFeeMatrix(
+        year,
+        courseId,
+        undefined,
+        undefined,
+        academicYearId,
+        studentId,
+      ),
     ]);
 
     const totalCollected = groups.reduce((s, g) => s + g.totalAmount, 0);
@@ -406,7 +486,12 @@ export class ReportsService {
   async generateMonthlyReport(
     startDate?: string,
     endDate?: string,
+    academicYearId?: number,
   ): Promise<Buffer> {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
     const workbook = new exceljs.Workbook();
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -438,7 +523,9 @@ export class ReportsService {
         deletedAt: null,
         paymentGroup: { is: { deletedAt: null } },
         paymentDate: paymentDateFilter,
-        student: { deletedAt: null },
+        ...(year
+          ? paymentAcademicYearWhere(year)
+          : { student: { deletedAt: null } }),
       },
       include: {
         student: true,
@@ -472,6 +559,12 @@ export class ReportsService {
       where: {
         deletedAt: null,
         status: 'OVERDUE',
+        ...(year
+          ? {
+              tenantId: year.tenantId,
+              enrollment: { tenantId: year.tenantId, academicYearId: year.id },
+            }
+          : {}),
         student: {
           deletedAt: null,
           guardian: { deletedAt: null },

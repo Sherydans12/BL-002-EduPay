@@ -1,4 +1,5 @@
 import { Sidebar } from "@/components/sidebar";
+import { AcademicYearContext } from "@/components/academic-year-context";
 
 export default function DashboardLayout({
   children,
@@ -6,7 +7,9 @@ export default function DashboardLayout({
   return (
     <div className="flex min-h-screen">
       <Sidebar />
-      <main className="flex-1 ml-64 p-8 overflow-y-auto">{children}</main>
+      <main className="min-w-0 flex-1 px-4 pb-4 pt-16 md:ml-64 md:p-8">
+        <AcademicYearContext>{children}</AcademicYearContext>
+      </main>
     </div>
   );
 }

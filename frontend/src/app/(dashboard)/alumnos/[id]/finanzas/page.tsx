@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -25,6 +25,8 @@ import {
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useSelectedAcademicYear } from "@/components/academic-year-context";
+import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -46,7 +48,7 @@ import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import {
   PaymentReceiptModal,
-  type PaymentReceiptData,
+  type ReceiptData,
 } from "@/app/(dashboard)/pagos/nuevo/PaymentReceiptModal";
 import { EditStudentFinancialDialog } from "./EditStudentFinancialDialog";
 import { EditGuardianFinancialDialog } from "./EditGuardianFinancialDialog";
@@ -171,6 +173,9 @@ function buildMovements(
 export default function StudentFinancialStatementPage() {
   const params = useParams<{ id: string }>();
   const studentId = Number(params.id);
+  const year = useSelectedAcademicYear();
+  const [consolidated, setConsolidated] = useState(false);
+  const statementYearId = consolidated ? null : year?.id;
   const [student, setStudent] = useState<Student | null>(null);
   const [statement, setStatement] = useState<StudentAccountStatement | null>(
     null,
@@ -178,7 +183,7 @@ export default function StudentFinancialStatementPage() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<"cartola" | "cuotas" | "notificaciones">("cartola");
   const [movementSearch, setMovementSearch] = useState("");
-  const [receiptModalData, setReceiptModalData] = useState<PaymentReceiptData | null>(null);
+  const [receiptModalData, setReceiptModalData] = useState<ReceiptData | null>(null);
 
   // References and edit modals
   const [courses, setCourses] = useState<Course[]>([]);
@@ -191,28 +196,33 @@ export default function StudentFinancialStatementPage() {
     guardiansApi.getAll(1, 200).then((res) => setGuardians(res.data)).catch(() => {});
   }, []);
 
-  const fetchFinancialStatement = async () => {
+  const fetchFinancialStatement = useCallback(async (isCurrent: () => boolean = () => true) => {
     if (!Number.isFinite(studentId) || studentId <= 0) return;
     setLoading(true);
+    setStatement(null);
     try {
       const [studentRes, statementRes] = await Promise.all([
         studentsApi.getOne(studentId),
-        chargesApi.getAccountStatement(studentId),
+        chargesApi.getAccountStatement(studentId, statementYearId),
       ]);
+      if (!isCurrent()) return;
       setStudent(studentRes);
       setStatement(statementRes);
     } catch (err: unknown) {
+      if (!isCurrent()) return;
       toast.error(
         err instanceof Error ? err.message : "Error al cargar ficha financiera",
       );
     } finally {
-      setLoading(false);
+      if (isCurrent()) setLoading(false);
     }
-  };
+  }, [studentId, statementYearId]);
 
   useEffect(() => {
-    void fetchFinancialStatement();
-  }, [studentId]);
+    let current = true;
+    void fetchFinancialStatement(() => current);
+    return () => { current = false; };
+  }, [fetchFinancialStatement]);
 
   // Siblings calculation
   const siblings = useMemo(() => {
@@ -247,6 +257,19 @@ export default function StudentFinancialStatementPage() {
   const totalInvoiced = statement?.summary.totalInvoiced ?? 0;
   const totalPaid = statement?.summary.totalPaid ?? 0;
   const totalOverdue = statement?.summary.totalOverdue ?? 0;
+  const totalPending = statement?.summary.totalPending ?? Math.max(0, totalInvoiced - totalPaid);
+  const scopeLabel = consolidated ? "Todos los años" : year?.label ?? "Todos los años";
+  const scopeControl = year && (
+    <label className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-secondary)] print:hidden">
+      Período de la cartola
+      <NativeSelectField>
+        <select value={consolidated ? "all" : "year"} onChange={(event) => setConsolidated(event.target.value === "all")} className="min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[var(--color-text)]">
+          <option value="year">{year.label}</option>
+          <option value="all">Todos los años</option>
+        </select>
+      </NativeSelectField>
+    </label>
+  );
   const netBalance = totalInvoiced - totalPaid; // > 0 = deudor, < 0 = a favor
   const isOverpaid = totalPaid > totalInvoiced;
   const isPaidInFull = totalInvoiced > 0 && totalPaid >= totalInvoiced;
@@ -254,25 +277,18 @@ export default function StudentFinancialStatementPage() {
   const handleOpenReceipt = (payment: AccountStatementPayment) => {
     if (!student) return;
 
-    const receipt: PaymentReceiptData = {
-      groupNumber: payment.paymentGroupId ? `#${payment.paymentGroupId}` : `#${payment.id}`,
-      receiptNumber: payment.paymentGroup?.receiptNumber || undefined,
+    const receipt: ReceiptData = {
+      groupId: payment.paymentGroupId ?? undefined,
       boletaNumber: payment.paymentGroup?.boletaNumber || payment.boletaNumber || undefined,
       paymentDate: payment.paymentDate,
-      method: payment.method,
-      totalAmount: payment.paymentGroup?.totalAmount ?? payment.amount,
+      method: payment.paymentGroup?.method ?? payment.method as ReceiptData['method'],
+      totalAmount: payment.amount,
+      isBoletaPending: payment.paymentGroup?.isBoletaPending,
       payerName:
-        payment.paymentGroup?.payerName ||
         payment.payerName ||
         student.guardian?.name ||
         "Apoderado",
-      payerRut:
-        payment.paymentGroup?.payerRut ||
-        payment.payerRut ||
-        student.guardian?.rut ||
-        undefined,
       notes: payment.paymentGroup?.notes || payment.notes || undefined,
-      extraCreditGenerated: 0,
       items: [
         {
           studentName: student.name,
@@ -299,7 +315,8 @@ export default function StudentFinancialStatementPage() {
     return (
       <div className="mx-auto max-w-2xl rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-10 text-center space-y-4">
         <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto" />
-        <h2 className="text-lg font-bold text-white">Alumno no encontrado</h2>
+        <h2 className="text-lg font-bold text-white">Cartola no disponible para {scopeLabel}</h2>
+        {scopeControl}
         <p className="text-sm text-[var(--color-text-muted)]">
           No fue posible cargar el estado de cuenta para este identificador.
         </p>
@@ -523,6 +540,11 @@ export default function StudentFinancialStatementPage() {
             </div>
           )}
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        {scopeControl}
+        <p className="text-sm font-semibold text-[var(--color-text)]">Deuda pendiente · {formatCLP(totalPending)}</p>
       </div>
 
       {/* Tarjetas de Resumen Financiero (KPIs) */}
@@ -858,7 +880,7 @@ export default function StudentFinancialStatementPage() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-                  Estructura Anual de Cuotas ({statement.charges.length})
+                  Cuotas · {scopeLabel} ({statement.charges.length})
                 </h3>
                 <p className="text-xs text-[var(--color-text-muted)]">
                   Detalle individual de cada cargo programado para el año escolar.
@@ -909,6 +931,7 @@ export default function StudentFinancialStatementPage() {
                           </span>
                           <span className="font-semibold text-white text-sm">
                             {charge.concept?.name ?? "Cuota"}
+                            {consolidated && charge.enrollment && <span className="ml-2 text-xs font-normal text-[var(--color-text-secondary)]">{charge.enrollment.academicYear.label}</span>}
                           </span>
                         </div>
                         <Badge
@@ -1027,10 +1050,8 @@ export default function StudentFinancialStatementPage() {
       {receiptModalData && (
         <PaymentReceiptModal
           open={Boolean(receiptModalData)}
-          onOpenChange={(open) => {
-            if (!open) setReceiptModalData(null);
-          }}
-          data={receiptModalData}
+          onClose={() => setReceiptModalData(null)}
+          receiptData={receiptModalData}
         />
       )}
 

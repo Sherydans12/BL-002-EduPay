@@ -34,6 +34,7 @@ function rowToStudent(
 ): Student {
   return {
     id: row.id,
+    integrationId: row.integrationId,
     rut: row.rut,
     name: row.name,
     firstName: row.firstName ?? null,

@@ -1,4 +1,11 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { AcademicYearStatus, Prisma } from '@prisma/client';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { AcademicFinancialProjectionConfigService } from './academic-financial-projection-config.service';
@@ -38,6 +45,142 @@ export class AcademicFinancialProjectionSnapshotService {
     private readonly config: AcademicFinancialProjectionConfigService,
     private readonly projection: AcademicFinancialProjectionService,
   ) {}
+
+  /** Refreshes year metadata only. Academic remains authoritative. */
+  async syncAcademicYears(tenantId: string) {
+    if (!this.config.writeEnabled()) {
+      throw new ServiceUnavailableException(
+        'La escritura desde Académico está deshabilitada.',
+      );
+    }
+    const canonicalTenantId = await this.canonicalTenantId(tenantId);
+    const credential = this.config.snapshotCredential(canonicalTenantId);
+    const url = `${this.config.academicBaseUrl()}/api/v1/integrations/financial-projection/academic-years`;
+    const source = await this.request<{
+      canonicalTenantId: string;
+      items: Array<{
+        id: string;
+        label: string;
+        startDate: string;
+        endDate: string;
+        status: AcademicYearStatus;
+      }>;
+    }>(url, credential).catch(() => {
+      throw new ServiceUnavailableException(
+        'No se pudo consultar el catálogo de años de Académico.',
+      );
+    });
+    if (
+      !source ||
+      source.canonicalTenantId !== canonicalTenantId ||
+      !Array.isArray(source.items)
+    ) {
+      throw new BadRequestException(
+        'El catálogo académico no corresponde al colegio.',
+      );
+    }
+    const seenIds = new Set<string>();
+    const seenLabels = new Set<string>();
+    const years = source.items.map((item) => {
+      if (
+        typeof item?.id !== 'string' ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(item.id) ||
+        typeof item.label !== 'string' ||
+        !item.label.trim() ||
+        item.label.length > 160 ||
+        !Object.values(AcademicYearStatus).includes(item.status) ||
+        seenIds.has(item.id) ||
+        seenLabels.has(item.label)
+      ) {
+        throw new BadRequestException(
+          'Académico devolvió un año inválido o duplicado.',
+        );
+      }
+      const toDate = (date: string) => {
+        if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          throw new BadRequestException(
+            'Académico devolvió una fecha inválida.',
+          );
+        }
+        const parsed = new Date(date);
+        if (
+          !Number.isFinite(parsed.getTime()) ||
+          parsed.toISOString().slice(0, 10) !== date
+        ) {
+          throw new BadRequestException(
+            'Académico devolvió una fecha inválida.',
+          );
+        }
+        return parsed;
+      };
+      const startDate = toDate(item.startDate);
+      const endDate = toDate(item.endDate);
+      if (endDate < startDate)
+        throw new BadRequestException('El rango académico no es válido.');
+      seenIds.add(item.id);
+      seenLabels.add(item.label);
+      return {
+        canonicalAcademicYearId: item.id,
+        label: item.label,
+        status: item.status,
+        startDate,
+        endDate,
+      };
+    });
+
+    await this.prisma
+      .$transaction(
+        async (tx) => {
+          const mapping = await tx.tenantCanonicalMapping.findUnique({
+            where: { tenantId },
+          });
+          if (mapping?.canonicalTenantId !== canonicalTenantId) {
+            throw new ConflictException(
+              'Cambió el vínculo del colegio. Vuelve a sincronizar.',
+            );
+          }
+          for (const data of years) {
+            const matches = await tx.academicYear.findMany({
+              where: {
+                tenantId,
+                OR: [
+                  { canonicalAcademicYearId: data.canonicalAcademicYearId },
+                  { label: data.label },
+                ],
+              },
+              select: { id: true, canonicalAcademicYearId: true },
+            });
+            const current = matches[0];
+            if (
+              matches.length > 1 ||
+              (current?.canonicalAcademicYearId &&
+                current.canonicalAcademicYearId !==
+                  data.canonicalAcademicYearId)
+            ) {
+              throw new ConflictException(
+                'El catálogo tiene un año vinculado a otro registro. Revisa el vínculo antes de sincronizar.',
+              );
+            }
+            if (current)
+              await tx.academicYear.update({ where: { id: current.id }, data });
+            else await tx.academicYear.create({ data: { tenantId, ...data } });
+          }
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      )
+      .catch((error: unknown) => {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          ['P2002', 'P2034'].includes(error.code)
+        ) {
+          throw new ConflictException(
+            'El catálogo cambió durante la sincronización. Vuelve a intentarlo.',
+          );
+        }
+        throw error;
+      });
+    return { synchronized: years.length };
+  }
 
   async bootstrap(tenantId: string) {
     const canonicalTenantId = await this.canonicalTenantId(tenantId);
@@ -193,6 +336,7 @@ export class AcademicFinancialProjectionSnapshotService {
     try {
       const response = await fetch(url, {
         ...init,
+        redirect: 'error',
         headers: {
           Authorization: `Bearer ${credential.token}`,
           'X-EduPay-Service': 'BL_SHADOW',

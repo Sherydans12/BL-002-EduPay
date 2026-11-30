@@ -415,8 +415,14 @@ export class PaymentsController {
   summaryByCourse(
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
   ) {
-    return this.paymentsService.summaryByCourse(dateFrom, dateTo);
+    return this.paymentsService.summaryByCourse(
+      dateFrom,
+      dateTo,
+      academicYearId,
+    );
   }
 
   @Get(':id')

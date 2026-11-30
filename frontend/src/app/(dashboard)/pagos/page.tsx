@@ -1,5 +1,7 @@
 "use client";
 
+import { useSelectedAcademicYear } from "@/components/academic-year-context";
+
 import {
   Fragment,
   useEffect,
@@ -110,6 +112,9 @@ function toDateInputValue(value: string): string {
 
 
 export default function PagosMasterPage() {
+  const year = useSelectedAcademicYear();
+  const [consolidated, setConsolidated] = useState(false);
+  const historyYearId = consolidated ? null : year?.id;
   const [groups, setGroups] = useState<PaymentGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedRows, setExpandedRows] = useState<Set<number>>(new Set());
@@ -125,13 +130,14 @@ export default function PagosMasterPage() {
     (query: string) =>
       searchStudents(query, {
         courseId: courseFilter ? Number(courseFilter) : undefined,
+        academicYearId: historyYearId,
       }),
-    [courseFilter],
+    [courseFilter, historyYearId],
   );
   const studentFilterSearch = usePersonSearch(
     studentFilterText,
     searchFilterStudents,
-    { scopeKey: courseFilter },
+    { scopeKey: `${historyYearId}:${courseFilter}` },
   );
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [filterMethod, setFilterMethod] = useState<PaymentMethod | "ALL">(
@@ -180,10 +186,12 @@ export default function PagosMasterPage() {
   const [selectedReceiptData, setSelectedReceiptData] = useState<ReceiptData | null>(null);
 
   useEffect(() => {
-    fetchAllCourses()
-      .then(setCourses)
-      .catch(() => toast.error("No se pudieron cargar los cursos del filtro"));
-  }, []);
+    let current = true;
+    fetchAllCourses(historyYearId)
+      .then((items) => { if (current) setCourses(items); })
+      .catch(() => { if (current) toast.error("No se pudieron cargar los cursos del filtro"); });
+    return () => { current = false; };
+  }, [historyYearId]);
 
   const fetchGroups = useCallback(async () => {
     setLoading(true);
@@ -203,7 +211,7 @@ export default function PagosMasterPage() {
       if (appliedFilters.boletaStatus === "EMITTED") params.isBoletaPending = "false";
       if (appliedFilters.boletaStatus === "PENDING") params.isBoletaPending = "true";
 
-      const res = await paymentsApi.getGroups(params);
+      const res = await paymentsApi.getGroups(params, historyYearId);
       setGroups(res.data);
       setTotalPages(res.meta.totalPages ?? res.meta.lastPage ?? 1);
       setTotalCount(res.meta.total);
@@ -217,7 +225,7 @@ export default function PagosMasterPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, appliedFilters]);
+  }, [page, appliedFilters, historyYearId]);
 
   useEffect(() => {
     fetchGroups();
@@ -307,7 +315,7 @@ export default function PagosMasterPage() {
 
   // Compute key statistics for KPI cards
   const stats = useMemo(() => {
-    const totalRevenue = groups.reduce((acc, g) => acc + g.totalAmount, 0);
+    const totalRevenue = groups.reduce((acc, g) => acc + (g.periodAmount ?? g.totalAmount), 0);
     const pendingInPage = groups.filter((g) => g.isBoletaPending).length;
     const uniqueStudentIds = new Set<number>();
     groups.forEach((g) => {
@@ -335,7 +343,7 @@ export default function PagosMasterPage() {
         params.studentId = String(appliedFilters.studentId);
       if (appliedFilters.courseId != null)
         params.courseId = String(appliedFilters.courseId);
-      const blob = await paymentsApi.export(params);
+      const blob = await paymentsApi.export(params, historyYearId);
       downloadBlob(
         blob,
         `pagos_${new Date().toISOString().split("T")[0]}.xlsx`,
@@ -381,14 +389,14 @@ export default function PagosMasterPage() {
       totalAmount: group.totalAmount,
       method: group.method,
       referenceCode: group.buyOrder ?? undefined,
-      boletaNumber: getGroupBoletaNumber(group),
+      boletaNumber: getGroupBoletaNumber(group) ?? undefined,
       isBoletaPending: group.isBoletaPending,
-      payerName: group.payerName ?? undefined,
+      payerName: group.payments.find((line) => line.payerName)?.payerName,
       guardianName: getGroupPayerLabel(group),
       notes: group.notes ?? undefined,
       items: group.payments.map((p) => ({
         studentName: p.student.name,
-        courseName: p.student.course?.name,
+        courseName: p.charge?.enrollment.course.name ?? p.student.course?.name,
         rut: p.student.rut,
         conceptName:
           p.concept?.name ??
@@ -512,6 +520,28 @@ export default function PagosMasterPage() {
           </Link>
         </div>
       </div>
+
+      {year && (
+        <label className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-secondary)]">
+          Período de los cargos
+          <NativeSelectField>
+            <select className="min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[var(--color-text)]"
+              value={consolidated ? "all" : "year"} disabled={loading} onChange={(event) => {
+                setGroups([]);
+                setCourseFilter("");
+                setSelectedFilterStudent(null);
+                setStudentFilterText("");
+                setFilters((filters) => ({ ...filters, studentId: undefined, courseId: undefined }));
+                setAppliedFilters((filters) => ({ ...filters, studentId: undefined, courseId: undefined }));
+                setPage(1);
+                setConsolidated(event.target.value === "all");
+              }}>
+              <option value="year">{year.label}</option>
+              <option value="all">Todos los años y abonos libres</option>
+            </select>
+          </NativeSelectField>
+        </label>
+      )}
 
       {/* Tarjetas de Estadísticas / KPIs de Caja */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -961,7 +991,7 @@ export default function PagosMasterPage() {
                           if (p.student) {
                             distinctStudentsMap.set(p.student.id, {
                               name: p.student.name,
-                              courseName: p.student.course?.name,
+                              courseName: p.charge?.enrollment.course.name ?? p.student.course?.name,
                             });
                           }
                         });
@@ -1054,7 +1084,10 @@ export default function PagosMasterPage() {
 
                               {/* Monto Total */}
                               <td className="px-6 py-4 font-bold font-mono text-emerald-300 text-sm tabular-nums">
-                                ${group.totalAmount.toLocaleString("es-CL")}
+                                {formatCLP(group.periodAmount ?? group.totalAmount)}
+                                {group.periodAmount !== undefined && group.periodAmount !== group.totalAmount && (
+                                  <span className="block text-xs font-normal text-[var(--color-text-secondary)]">Comprobante completo {formatCLP(group.totalAmount)}</span>
+                                )}
                               </td>
 
                               {/* Método */}
@@ -1207,7 +1240,7 @@ export default function PagosMasterPage() {
                                               </div>
                                             </td>
                                             <td className="py-2.5 px-3 text-[var(--color-text-secondary)]">
-                                              {p.student.course?.name ?? "—"}
+                                              {p.charge?.enrollment.course.name ?? p.student.course?.name ?? "—"}
                                             </td>
                                             <td className="py-2.5 px-3 text-[var(--color-text-secondary)]">
                                               <div className="flex items-center gap-2">
