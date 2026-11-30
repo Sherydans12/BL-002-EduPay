@@ -30,13 +30,14 @@ export function normalizePersonQuery(raw: string): string | null {
 
 export async function searchStudents(
   query: string,
-  options: { courseId?: number } = {},
+  options: { courseId?: number; academicYearId?: number | null } = {},
 ): Promise<PersonSearchResult<Student>> {
   const res = await studentsApi.getAll({
     search: query,
     page: 1,
     limit: PERSON_SEARCH_LIMIT,
     ...(options.courseId ? { courseId: options.courseId } : {}),
+    ...(options.academicYearId !== undefined ? { academicYearId: options.academicYearId } : {}),
   });
   return { items: res.data, total: res.meta.total };
 }
@@ -56,6 +57,7 @@ export async function fetchGuardianStudents(
   for (let page = 1; page <= FAMILY_MAX_PAGES; page += 1) {
     const res = await studentsApi.getAll({
       guardianId,
+      academicYearId: null,
       page,
       limit: FAMILY_PAGE_LIMIT,
     });

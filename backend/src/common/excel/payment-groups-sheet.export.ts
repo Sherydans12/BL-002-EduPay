@@ -63,6 +63,7 @@ export type PaymentGroupExportPayload = {
       guardian?: { name: string } | null;
     };
     concept: { name: string } | null;
+    charge?: { enrollment: { course: { name: string } } } | null;
   }>;
 };
 
@@ -167,7 +168,7 @@ export function fillPaymentGroupsMergedSheet(
         const lineCells: (string | number)[] = [
           line.student.name,
           line.student.rut,
-          line.student.course.name,
+          line.charge?.enrollment.course.name ?? line.student.course.name,
           line.concept?.name ?? '—',
           line.amount,
           linePayerLabel(line),

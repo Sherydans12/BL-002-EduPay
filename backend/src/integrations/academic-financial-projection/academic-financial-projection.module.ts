@@ -28,5 +28,6 @@ import { AcademicFinancialProjectionIntakeController } from './academic-financia
     AcademicFinancialProjectionWriterService,
     AcademicFinancialProjectionIntakeService,
   ],
+  exports: [AcademicFinancialProjectionSnapshotService],
 })
 export class AcademicFinancialProjectionModule {}

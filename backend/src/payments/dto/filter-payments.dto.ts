@@ -14,6 +14,15 @@ import { MAX_PAGE_LIMIT } from '../../common/pagination/page-limit';
 
 export class FilterPaymentsDto {
   @ApiPropertyOptional({
+    description: 'ID del período de la obligación financiera',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  academicYearId?: number;
+
+  @ApiPropertyOptional({
     description: 'Fecha inicio del rango de búsqueda (ISO 8601)',
     example: '2026-01-01',
   })

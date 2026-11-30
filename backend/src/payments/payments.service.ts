@@ -12,6 +12,10 @@ import {
   PaymentSource,
   Prisma,
 } from '@prisma/client';
+import {
+  paymentAcademicYearWhere,
+  requireAcademicYear,
+} from '../academic-years/academic-years.service';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { buildPaymentGroupsWorkbookBuffer } from '../common/excel/payment-groups-sheet.export';
 import { MailService } from '../mail/mail.service';
@@ -29,6 +33,17 @@ const RELATED_RECORD_NOT_FOUND =
 const paymentLineInclude = {
   student: { include: { course: true, guardian: true } },
   concept: true,
+  charge: {
+    select: {
+      enrollment: {
+        select: {
+          academicYearId: true,
+          course: true,
+          academicYear: { select: { label: true } },
+        },
+      },
+    },
+  },
 } as const;
 
 const paymentGroupInclude = {
@@ -617,9 +632,9 @@ export class PaymentsService implements OnModuleInit {
 
   private buildPaymentGroupWhere(
     filters: FilterPaymentsDto,
+    lineWhere: Prisma.PaymentWhereInput,
   ): Prisma.PaymentGroupWhereInput {
-    const { dateFrom, dateTo, courseId, studentId, method, isBoletaPending } =
-      filters;
+    const { dateFrom, dateTo, method, isBoletaPending } = filters;
     const where: Prisma.PaymentGroupWhereInput = { deletedAt: null };
 
     if (method) {
@@ -640,23 +655,32 @@ export class PaymentsService implements OnModuleInit {
       }
     }
 
-    where.payments = {
-      some: {
-        ...(studentId ? { studentId } : {}),
-        deletedAt: null,
-        student: {
-          deletedAt: null,
-          ...(courseId ? { courseId } : {}),
-        },
-      },
-    };
-
+    where.payments = { some: lineWhere };
     return where;
+  }
+
+  private async paymentLineWhere(
+    filters: FilterPaymentsDto,
+  ): Promise<Prisma.PaymentWhereInput> {
+    const { academicYearId, courseId, studentId } = filters;
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
+    return {
+      ...(studentId ? { studentId } : {}),
+      deletedAt: null,
+      student: year
+        ? { tenantId: year.tenantId }
+        : { deletedAt: null, ...(courseId ? { courseId } : {}) },
+      ...(year ? paymentAcademicYearWhere(year, courseId) : {}),
+    };
   }
 
   async findGroups(filters: FilterPaymentsDto) {
     const { page = 1, limit = 50 } = filters;
-    const where = this.buildPaymentGroupWhere(filters);
+    const lineWhere = await this.paymentLineWhere(filters);
+    const where = this.buildPaymentGroupWhere(filters, lineWhere);
 
     const [data, total] = await Promise.all([
       this.prisma.paymentGroup.findMany({
@@ -669,8 +693,23 @@ export class PaymentsService implements OnModuleInit {
       this.prisma.paymentGroup.count({ where }),
     ]);
 
+    const { academicYearId, courseId, studentId } = filters;
     return {
-      data,
+      data:
+        academicYearId === undefined
+          ? data
+          : data.map((group) => ({
+              ...group,
+              periodAmount: group.payments
+                .filter(
+                  (line) =>
+                    line.charge?.enrollment.academicYearId === academicYearId &&
+                    (!courseId ||
+                      line.charge.enrollment.course.id === courseId) &&
+                    (!studentId || line.studentId === studentId),
+                )
+                .reduce((sum, line) => sum + line.amount, 0),
+            })),
       meta: {
         total,
         page,
@@ -681,23 +720,12 @@ export class PaymentsService implements OnModuleInit {
   }
 
   async findAll(filters: FilterPaymentsDto) {
-    const {
-      dateFrom,
-      dateTo,
-      courseId,
-      studentId,
-      page = 1,
-      limit = 50,
-    } = filters;
+    const { dateFrom, dateTo, method, page = 1, limit = 50 } = filters;
 
     const where: Prisma.PaymentWhereInput = {
-      deletedAt: null,
+      ...(await this.paymentLineWhere(filters)),
       paymentGroup: { is: { deletedAt: null } },
-      student: {
-        deletedAt: null,
-        ...(courseId ? { courseId } : {}),
-      },
-      ...(studentId ? { studentId } : {}),
+      ...(method ? { method } : {}),
     };
 
     if (dateFrom || dateTo) {
@@ -717,8 +745,7 @@ export class PaymentsService implements OnModuleInit {
         skip: (page - 1) * limit,
         take: limit,
         include: {
-          student: { include: { course: true, guardian: true } },
-          concept: true,
+          ...paymentLineInclude,
           paymentGroup: true,
         },
       }),
@@ -794,27 +821,47 @@ export class PaymentsService implements OnModuleInit {
   }
 
   /** Grupos de pago para exportación (sin paginación), alineado con filtros de la UI. */
-  async findAllGroupsForExport(filters: FilterPaymentsDto) {
-    const where = this.buildPaymentGroupWhere(filters);
-    return this.prisma.paymentGroup.findMany({
+  async findAllGroupsForExport(
+    filters: FilterPaymentsDto,
+    periodLinesOnly = false,
+  ) {
+    const lineWhere = await this.paymentLineWhere(filters);
+    const where = this.buildPaymentGroupWhere(filters, lineWhere);
+    const annual = periodLinesOnly && filters.academicYearId !== undefined;
+    const groups = await this.prisma.paymentGroup.findMany({
       where,
       orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
-      include: paymentGroupInclude,
+      include: annual
+        ? { payments: { ...paymentGroupInclude.payments, where: lineWhere } }
+        : paymentGroupInclude,
     });
+    return annual
+      ? groups.map((group) => ({
+          ...group,
+          totalAmount: group.payments.reduce(
+            (sum, payment) => sum + payment.amount,
+            0,
+          ),
+        }))
+      : groups;
   }
 
   /** Genera buffer XLSX con cabecera-detalle y celdas combinadas por transacción. */
   async exportToXlsx(filters: FilterPaymentsDto): Promise<Buffer> {
-    const groups = await this.findAllGroupsForExport(filters);
+    const groups = await this.findAllGroupsForExport(filters, true);
     return buildPaymentGroupsWorkbookBuffer(groups, 'Historial de Pagos');
   }
 
   /** Resumen agrupado por curso */
-  async summaryByCourse(dateFrom?: string, dateTo?: string) {
+  async summaryByCourse(
+    dateFrom?: string,
+    dateTo?: string,
+    academicYearId?: number,
+  ) {
     const where: Prisma.PaymentWhereInput = {
       deletedAt: null,
       paymentGroup: { is: { deletedAt: null } },
-      student: { deletedAt: null },
+      ...(await this.paymentLineWhere({ academicYearId })),
     };
     if (dateFrom || dateTo) {
       where.paymentDate = {};
@@ -828,7 +875,7 @@ export class PaymentsService implements OnModuleInit {
 
     const payments = await this.prisma.payment.findMany({
       where,
-      include: { student: { include: { course: true } } },
+      include: paymentLineInclude,
     });
 
     const grouped: Record<
@@ -836,10 +883,11 @@ export class PaymentsService implements OnModuleInit {
       { courseName: string; total: number; count: number }
     > = {};
     for (const p of payments) {
-      const key = p.student.course.id.toString();
+      const course = p.charge?.enrollment.course ?? p.student.course;
+      const key = course.id.toString();
       if (!grouped[key]) {
         grouped[key] = {
-          courseName: p.student.course.name,
+          courseName: course.name,
           total: 0,
           count: 0,
         };

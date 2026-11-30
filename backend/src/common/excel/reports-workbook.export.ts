@@ -625,7 +625,7 @@ export function aggregateGroupsByCourse(
   >();
   for (const g of groups) {
     for (const p of g.payments) {
-      const label = p.student.course.name;
+      const label = p.charge?.enrollment.course.name ?? p.student.course.name;
       const prev = map.get(label) ?? {
         transactions: new Set<number>(),
         lines: 0,

@@ -282,8 +282,8 @@ export function SendCustomCommunicationModal({
               <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                 Seleccionar Curso Destino
               </label>
-              <NativeSelectField
-                value={selectedCourseId}
+              <NativeSelectField>
+                <select value={selectedCourseId}
                 onChange={(e) => setSelectedCourseId(e.target.value)}
                 disabled={loadingData}
                 className="mt-1.5 h-10 w-full rounded-xl border-[var(--color-border)] bg-[var(--color-surface)] text-sm text-white"
@@ -294,6 +294,7 @@ export function SendCustomCommunicationModal({
                     {c.name}
                   </option>
                 ))}
+                </select>
               </NativeSelectField>
               <p className="mt-2 text-xs text-[var(--color-text-muted)]">
                 Se enviará una copia individual del comunicado a todos los apoderados registrados con correo.

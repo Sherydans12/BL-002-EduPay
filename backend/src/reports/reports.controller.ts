@@ -1,4 +1,11 @@
-import { Controller, Get, Query, UseGuards, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  ParseIntPipe,
+  Query,
+  UseGuards,
+  Res,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import { ReportsService } from './reports.service';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -31,6 +38,7 @@ export class ReportsController {
       query.courseId,
       query.status,
       query.search,
+      query.academicYearId,
     );
   }
 
@@ -47,8 +55,15 @@ export class ReportsController {
     status: 200,
     description: 'Array de { month, total } ordenado cronológicamente',
   })
-  getRevenueTrend(@Query('months') months?: string) {
-    return this.reportsService.getRevenueTrend(months ? Number(months) : 12);
+  getRevenueTrend(
+    @Query('months') months?: string,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
+  ) {
+    return this.reportsService.getRevenueTrend(
+      months ? Number(months) : 12,
+      academicYearId,
+    );
   }
 
   @Get('monthly')
@@ -67,6 +82,7 @@ export class ReportsController {
     const buffer = await this.reportsService.generateMonthlyReport(
       query.startDate,
       query.endDate,
+      query.academicYearId,
     );
     res.set({
       'Content-Type':
@@ -125,7 +141,14 @@ export class ReportsController {
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
     @Query('courseId') courseId?: string,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
   ) {
-    return this.reportsService.getSummary(startDate, endDate, courseId);
+    return this.reportsService.getSummary(
+      startDate,
+      endDate,
+      courseId,
+      academicYearId,
+    );
   }
 }

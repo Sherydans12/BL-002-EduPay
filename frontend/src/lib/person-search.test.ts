@@ -87,6 +87,7 @@ describe("person search", () => {
     expect(family.map((student) => student.id)).toEqual([1, 2]);
     expect(studentsGetAll).toHaveBeenNthCalledWith(1, {
       guardianId: 9,
+      academicYearId: null,
       page: 1,
       limit: 200,
     });

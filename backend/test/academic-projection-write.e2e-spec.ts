@@ -388,7 +388,9 @@ describe('Academic projection write mode (e2e)', () => {
     expect(await intake.list(TENANT)).toEqual([]);
   });
 
-  it('moves the mirror to 2027 when Académico activates it', async () => {
+  it('keeps the institutional mirrors until the active future year starts', async () => {
+    const futureStart = new Date();
+    futureStart.setUTCFullYear(futureStart.getUTCFullYear() + 1);
     await prisma.academicFinancialProjection.update({
       where: {
         tenantId_academicEnrollmentId: {
@@ -400,6 +402,8 @@ describe('Academic projection write mode (e2e)', () => {
       // and time; the closed or conflicting rows keep their older descriptors.
       data: {
         academicYearStatus: 'ACTIVE',
+        academicYearStartDate: futureStart,
+        academicYearEndDate: futureStart,
         version: BigInt(2),
         sourceUpdatedAt: new Date(),
       },
@@ -413,7 +417,28 @@ describe('Academic projection write mode (e2e)', () => {
         })
       ).status,
     ).toBe('ACTIVE');
-    expect(applied.mirrorsUpdated).toBeGreaterThan(0);
+    expect(applied.mirrorsUpdated).toBe(0);
+    expect(
+      (await prisma.student.findUniqueOrThrow({ where: { id: student1.id } }))
+        .courseId,
+    ).toBe(course2026.id);
+
+    await prisma.academicFinancialProjection.update({
+      where: {
+        tenantId_academicEnrollmentId: {
+          tenantId: TENANT,
+          academicEnrollmentId: enrollment2027,
+        },
+      },
+      data: {
+        academicYearStartDate: year2026.startDate,
+        academicYearEndDate: year2026.endDate,
+        version: BigInt(3),
+        sourceUpdatedAt: new Date(Date.now() + 1000),
+      },
+    });
+    const started = await writer.run(TENANT, { dryRun: false });
+    expect(started.mirrorsUpdated).toBeGreaterThan(0);
 
     const student = await prisma.student.findUniqueOrThrow({
       where: { id: student1.id },

@@ -27,7 +27,9 @@ export class ChargesController {
   @Get('enrollment-fees/draft/:academicYearId')
   @UseGuards(JwtAuthGuard, PermissionsGuard)
   @RequirePermissions('manage:payments')
-  enrollmentFeeDraft(@Param('academicYearId', ParseIntPipe) academicYearId: number) {
+  enrollmentFeeDraft(
+    @Param('academicYearId', ParseIntPipe) academicYearId: number,
+  ) {
     return this.chargesService.getEnrollmentFeeDraft(academicYearId);
   }
 
@@ -57,6 +59,8 @@ export class ChargesController {
    * `academicYearId` the endpoints use the ACTIVE academic year.
    */
   @Post('setup/:studentId')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('manage:payments')
   setupStudentFinancialPlan(
     @Param('studentId', ParseIntPipe) studentId: number,
     @Body() dto: SetupFinancialPlanDto,
@@ -93,6 +97,8 @@ export class ChargesController {
   }
 
   @Put('plan/:studentId')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('manage:payments')
   updateStudentFinancialPlan(
     @Param('studentId', ParseIntPipe) studentId: number,
     @Body() dto: UpdateFinancialPlanDto,
@@ -107,7 +113,11 @@ export class ChargesController {
   }
 
   @Get('pending/:studentId')
-  findPendingByStudent(@Param('studentId', ParseIntPipe) studentId: number) {
-    return this.chargesService.findPendingByStudent(studentId);
+  findPendingByStudent(
+    @Param('studentId', ParseIntPipe) studentId: number,
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
+  ) {
+    return this.chargesService.findPendingByStudent(studentId, academicYearId);
   }
 }

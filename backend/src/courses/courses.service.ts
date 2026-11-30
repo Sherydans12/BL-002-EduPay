@@ -30,37 +30,80 @@ export class CoursesService {
     });
   }
 
-  async findAll(page = 1, limit = 50, search?: string) {
+  async findAll(
+    page = 1,
+    limit = 50,
+    search?: string,
+    academicYearId?: number,
+  ) {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await this.academicYears.requireYear(academicYearId);
     const skip = (page - 1) * limit;
     const where: Prisma.CourseWhereInput = {
       deletedAt: null,
+      ...(year ? { academicYearId: year.id, tenantId: year.tenantId } : {}),
       ...(buildCourseSearchWhere(search) ?? {}),
     };
 
+    const pageQuery = {
+      where,
+      orderBy: { id: 'asc' as const },
+      skip,
+      take: limit,
+    };
     const [courses, total] = await Promise.all([
-      this.prisma.course.findMany({
-        where,
-        orderBy: { id: 'asc' },
-        include: {
-          students: {
-            where: { status: 'ACTIVE', deletedAt: null },
-            include: {
-              charges: { where: { deletedAt: null } },
-            },
-          },
-        },
-        skip,
-        take: limit,
-      }),
+      year
+        ? this.prisma.course
+            .findMany({
+              ...pageQuery,
+              include: {
+                enrollments: {
+                  where: {
+                    tenantId: year.tenantId,
+                    academicYearId: year.id,
+                    student: { deletedAt: null },
+                  },
+                  select: {
+                    charges: {
+                      where: { deletedAt: null, status: { not: 'CANCELLED' } },
+                    },
+                  },
+                },
+              },
+            })
+            .then((rows) =>
+              rows.map(({ enrollments, ...course }) => ({
+                ...course,
+                roster: enrollments,
+              })),
+            )
+        : this.prisma.course
+            .findMany({
+              ...pageQuery,
+              include: {
+                students: {
+                  where: { status: 'ACTIVE', deletedAt: null },
+                  include: { charges: { where: { deletedAt: null } } },
+                },
+              },
+            })
+            .then((rows) =>
+              rows.map(({ students, ...course }) => ({
+                ...course,
+                roster: students,
+              })),
+            ),
       this.prisma.course.count({ where }),
     ]);
 
-    const data = courses.map(({ students, ...course }) => {
+    const data = courses.map(({ roster, ...course }) => {
       let expectedRevenue = 0;
       let collectedRevenue = 0;
       let overdueDebt = 0;
 
-      for (const student of students) {
+      for (const student of roster) {
         for (const charge of student.charges) {
           expectedRevenue += charge.amount;
           collectedRevenue += charge.paidAmount;
@@ -82,7 +125,7 @@ export class CoursesService {
 
       return {
         ...course,
-        activeStudents: students.length,
+        activeStudents: roster.length,
         expectedRevenue,
         collectedRevenue,
         overdueDebt,
@@ -101,38 +144,80 @@ export class CoursesService {
     };
   }
 
-  async findOne(id: number) {
-    const course = await this.prisma.course.findFirst({
-      where: { id, deletedAt: null },
-      include: {
-        students: {
-          where: { deletedAt: null },
-          orderBy: { name: 'asc' },
-          include: {
-            guardian: {
-              include: {
-                students: {
-                  where: { deletedAt: null },
-                  select: { id: true, name: true, courseId: true },
-                },
-              },
-            },
-            charges: {
-              where: { deletedAt: null },
-              select: {
-                id: true,
-                amount: true,
-                paidAmount: true,
-                dueDate: true,
-                status: true,
-              },
-            },
+  async findOne(id: number, academicYearId?: number) {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await this.academicYears.requireYear(academicYearId);
+    const studentRelations = {
+      guardian: {
+        include: {
+          students: {
+            where: { deletedAt: null },
+            select: { id: true, name: true, courseId: true },
           },
         },
       },
-    });
+    } as const;
+    const charges = {
+      where: { deletedAt: null, status: { not: 'CANCELLED' as const } },
+      select: {
+        id: true,
+        amount: true,
+        paidAmount: true,
+        dueDate: true,
+        status: true,
+      },
+    } as const;
+    const course = year
+      ? await this.prisma.course.findFirst({
+          where: {
+            id,
+            deletedAt: null,
+            academicYearId: year.id,
+            tenantId: year.tenantId,
+          },
+          include: {
+            enrollments: {
+              where: {
+                tenantId: year.tenantId,
+                academicYearId: year.id,
+                student: { deletedAt: null },
+              },
+              orderBy: { student: { name: 'asc' } },
+              select: {
+                student: { include: studentRelations },
+                financialSetup: true,
+                charges,
+              },
+            },
+          },
+        })
+      : await this.prisma.course.findFirst({
+          where: { id, deletedAt: null },
+          include: {
+            students: {
+              where: { deletedAt: null },
+              orderBy: { name: 'asc' },
+              include: {
+                ...studentRelations,
+                charges: { ...charges, where: { deletedAt: null } },
+              },
+            },
+          },
+        });
     if (!course) throw new NotFoundException(`Course #${id} not found`);
-    return course;
+    if (!('enrollments' in course)) return course;
+    const { enrollments, ...record } = course;
+    return {
+      ...record,
+      students: enrollments.map(({ student, financialSetup, charges }) => ({
+        ...student,
+        courseId: id,
+        financialSetup,
+        charges,
+      })),
+    };
   }
 
   async update(id: number, dto: UpdateCourseDto) {
@@ -150,12 +235,29 @@ export class CoursesService {
     });
   }
 
-  async exportToXlsx(): Promise<Buffer> {
+  async exportToXlsx(academicYearId?: number): Promise<Buffer> {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await this.academicYears.requireYear(academicYearId);
     const courses = await this.prisma.course.findMany({
-      where: { deletedAt: null },
+      where: {
+        deletedAt: null,
+        ...(year ? { academicYearId: year.id, tenantId: year.tenantId } : {}),
+      },
       orderBy: { id: 'asc' },
       include: {
-        students: {
+        enrollments: year
+          ? {
+              where: {
+                tenantId: year.tenantId,
+                academicYearId: year.id,
+                student: { deletedAt: null },
+              },
+              select: { id: true },
+            }
+          : false,
+        students: !year && {
           where: { deletedAt: null, status: StudentStatus.ACTIVE },
           select: { id: true },
         },
@@ -166,7 +268,7 @@ export class CoursesService {
       id: c.id,
       nombre: c.name,
       nivel: '—',
-      matriculaActual: c.students.length,
+      matriculaActual: (year ? c.enrollments : c.students).length,
     }));
 
     return buildWorkbook(

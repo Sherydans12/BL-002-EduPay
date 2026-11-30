@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { Calculator, Link2, Mail, UserCircle } from "lucide-react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Calculator, Link2, Mail, Menu, UserCircle, X } from "lucide-react";
 import { TenantSwitcher } from "@/components/tenant-switcher";
 
 type SessionUser = {
@@ -135,6 +135,7 @@ const nav: NavItem[] = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
   const router = useRouter();
   const token = useSyncExternalStore(subscribeToCookieStore, getAuthToken, () => undefined);
   const sessionUser = useMemo(() => decodeSessionUser(token), [token]);
@@ -150,7 +151,14 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="fixed left-0 top-0 h-screen w-64 glass flex flex-col z-50">
+    <>
+      <button type="button" aria-expanded={mobileOpen} aria-controls="dashboard-navigation"
+        onClick={() => setMobileOpen((open) => !open)}
+        className="fixed right-4 top-3 z-[60] flex min-h-11 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-white md:hidden">
+        {mobileOpen ? <X className="size-4" aria-hidden /> : <Menu className="size-4" aria-hidden />}
+        {mobileOpen ? "Cerrar menú" : "Menú"}
+      </button>
+      <aside id="dashboard-navigation" className={`fixed left-0 top-0 z-50 h-dvh w-64 flex-col border-r border-[var(--color-border)] bg-[var(--color-surface)] md:flex ${mobileOpen ? "flex" : "hidden"}`}>
       {/* Logo */}
       <div className="p-6 border-b border-[var(--color-border)]">
         <div className="flex items-center gap-3">
@@ -167,7 +175,7 @@ export function Sidebar() {
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+      <nav className="flex-1 p-4 space-y-1 overflow-y-auto" aria-label="Navegación principal">
         {visibleNav.map((item) => {
           const isActive =
             item.href === "/"
@@ -178,6 +186,7 @@ export function Sidebar() {
             <Link
               key={item.href}
               href={item.href}
+              onClick={() => setMobileOpen(false)}
               className={`flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 group ${
                 isActive
                   ? "bg-[var(--color-primary)] text-white shadow-lg shadow-blue-500/25"
@@ -224,7 +233,8 @@ export function Sidebar() {
           <p className="text-xs font-mono text-[var(--color-text-muted)]">BL-002 v1.0</p>
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }
 

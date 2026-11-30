@@ -48,7 +48,7 @@ export function TenantSwitcher() {
     [activeTenantId, tenants],
   );
 
-  const handleTenantChange = (tenantId: string) => {
+  const handleTenantChange = (tenantId: string | null) => {
     if (!tenantId || tenantId === activeTenantId) return;
 
     setActiveTenantId(tenantId);

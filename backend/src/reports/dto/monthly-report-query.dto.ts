@@ -1,7 +1,13 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsOptional } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsDateString, IsInt, IsOptional } from 'class-validator';
 
 export class MonthlyReportQueryDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  academicYearId?: number;
+
   @ApiPropertyOptional({
     description: 'Fecha inicial de ingresos (ISO 8601)',
     example: '2026-06-01',

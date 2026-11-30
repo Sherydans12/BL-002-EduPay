@@ -134,8 +134,8 @@ export function PaymentRemindersModal({
             <label className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
               Filtrar por Curso
             </label>
-            <NativeSelectField
-              value={selectedCourseId}
+            <NativeSelectField>
+              <select value={selectedCourseId}
               onChange={(e) => setSelectedCourseId(e.target.value)}
               className="h-9 w-60 rounded-lg border-[var(--color-border)] bg-[var(--color-surface)] text-xs text-white"
             >
@@ -145,6 +145,7 @@ export function PaymentRemindersModal({
                   {c.name}
                 </option>
               ))}
+              </select>
             </NativeSelectField>
           </div>
 

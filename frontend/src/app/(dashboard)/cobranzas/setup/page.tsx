@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
-import { academicYearsApi, chargesApi, conceptsApi, paymentsApi, studentsApi } from "@/lib/api";
+import { chargesApi, conceptsApi, paymentsApi, studentsApi } from "@/lib/api";
 import type {
   ChargeStatus,
   Course,
@@ -33,6 +33,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useSelectedAcademicYear } from "@/components/academic-year-context";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import { EnrollmentFeesPanel } from "@/components/enrollment-fees-panel";
 import { toast } from "sonner";
@@ -163,9 +164,9 @@ function formatDateInput(value: string): string {
 
 export default function FinancialSetupRadarPage() {
   const [students, setStudents] = useState<Student[]>([]);
-  const [years, setYears] = useState<Awaited<ReturnType<typeof academicYearsApi.getAll>>>([]);
-  const [yearId, setYearId] = useState<number>();
-  const [yearLoadError, setYearLoadError] = useState("");
+  const selectedYear = useSelectedAcademicYear();
+  const yearId = selectedYear?.id;
+  const editableYear = selectedYear?.status === "ACTIVE" || selectedYear?.status === "DRAFT";
   const [reloadCount, setReloadCount] = useState(0);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<FilterMode>("PENDING");
@@ -213,7 +214,6 @@ export default function FinancialSetupRadarPage() {
   });
   const watchedCharges = useWatch({ control, name: "charges" });
   const isEditing = selectedStudent?.financialSetup === "CONFIGURED";
-  const selectedYear = years.find((year) => year.id === yearId);
   const monthlyConcepts = concepts.filter(
     (concept) =>
       concept.isActive && /mensualidad|colegiatura/.test(normalizeConceptName(concept.name)),
@@ -258,20 +258,9 @@ export default function FinancialSetupRadarPage() {
   );
 
   useEffect(() => {
-    let cancelled = false;
-    academicYearsApi.getAll()
-      .then((items) => {
-        if (!cancelled) setYears(items.filter(({ status }) => status === "DRAFT" || status === "ACTIVE"));
-      })
-      .catch(() => {
-        if (!cancelled) setYearLoadError("No se pudieron cargar los años académicos.");
-      });
-    return () => { cancelled = true; };
-  }, []);
-
-  useEffect(() => {
     if (yearId === undefined) return;
     let cancelled = false;
+    const start = window.setTimeout(() => setLoading(true), 0);
     (async () => {
       try {
         const studentsData = await fetchAllStudentsForRadar(yearId);
@@ -291,10 +280,12 @@ export default function FinancialSetupRadarPage() {
 
     return () => {
       cancelled = true;
+      window.clearTimeout(start);
     };
   }, [yearId, reloadCount]);
 
   const openSetupSheet = async (student: Student) => {
+    if (!editableYear || student.enrollmentStatus === "INACTIVE") return;
     if (!selectedYear) return;
     const request = ++sheetRequest.current;
     setSelectedStudent(student);
@@ -315,7 +306,7 @@ export default function FinancialSetupRadarPage() {
           studentId: String(student.id),
           page: "1",
           limit: "20",
-        }),
+        }, null),
         conceptsApi.getAll(),
         chargesApi.getPlan(student.id, selectedYear.id),
       ]);
@@ -382,7 +373,7 @@ export default function FinancialSetupRadarPage() {
         studentId: String(student.id),
         page: "1",
         limit: "20",
-      }),
+      }, null),
       conceptsApi.getAll(),
       chargesApi.getPlan(student.id, yearId),
     ]);
@@ -518,7 +509,7 @@ export default function FinancialSetupRadarPage() {
   };
 
   const submitFinancialPlan = async (data: FinancialPlanForm) => {
-    if (!selectedStudent || yearId === undefined || sheetLoading || sheetError) return;
+    if (!editableYear || !selectedStudent || yearId === undefined || sheetLoading || sheetError) return;
     const isConfigured = getFinancialSetup(selectedStudent) === "CONFIGURED";
     const fieldIndexByAssignmentValue = new Map(
       fields.map((field, index) => [
@@ -661,37 +652,13 @@ export default function FinancialSetupRadarPage() {
         </div>
       </div>
 
-      <EnrollmentFeesPanel />
+      <EnrollmentFeesPanel onIssued={() => setReloadCount((count) => count + 1)} />
 
-      <div className="max-w-sm space-y-2">
-        <label htmlFor="financial-setup-year" className="text-sm font-medium text-[var(--color-text-secondary)]">
-          Año del plan por alumno
-        </label>
-        <NativeSelectField>
-          <select
-            id="financial-setup-year"
-            className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2.5 text-sm text-white focus-visible:outline-2"
-            value={yearId ?? ""}
-            disabled={Boolean(selectedStudent)}
-            onChange={(event) => {
-              const value = Number(event.target.value) || undefined;
-              setStudents([]);
-              setCourseFilter("");
-              setLoading(value !== undefined);
-              setYearId(value);
-            }}
-          >
-            <option value="">Selecciona un año</option>
-            {years.map(({ id, label, status }) => (
-              <option key={id} value={id}>
-                {label} · {status === "DRAFT" ? "Borrador" : "Activo"}
-              </option>
-            ))}
-          </select>
-        </NativeSelectField>
-        {yearLoadError && <p role="alert" className="text-sm text-red-300">{yearLoadError}</p>}
-      </div>
-
+      {selectedYear && !editableYear && (
+        <p className="text-sm text-[var(--color-text-secondary)]">
+          Los planes de {selectedYear.label} están disponibles para consulta.
+        </p>
+      )}
       <div hidden={!selectedYear} className="space-y-6">
       {/* Tarjetas de Estadísticas / KPIs */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -866,8 +833,12 @@ export default function FinancialSetupRadarPage() {
         ) : filteredStudents.length === 0 ? (
           <div className="py-20 text-center space-y-2 text-[var(--color-text-muted)]">
             <Users className="w-8 h-8 mx-auto text-[var(--color-text-muted)]/60" />
-            <p className="text-sm font-medium text-white">No se encontraron alumnos</p>
-            <p className="text-xs">Prueba cambiando el término de búsqueda o el curso seleccionado.</p>
+            <p className="text-sm font-medium text-white">
+              {students.length ? "No hay alumnos con esos filtros" : `Aún no hay alumnos vinculados a ${selectedYear?.label ?? "este año"}`}
+            </p>
+            <p className="text-xs">
+              {students.length ? "Prueba con otra búsqueda o curso." : "Puedes guardar la tarifa de matrícula mientras se incorporan los alumnos desde Académico."}
+            </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -967,6 +938,7 @@ export default function FinancialSetupRadarPage() {
                           {/* Configurar / Reestructurar Deuda */}
                           <button
                             type="button"
+                            disabled={!editableYear || student.enrollmentStatus === "INACTIVE"}
                             onClick={() => {
                               void openSetupSheet(student);
                             }}

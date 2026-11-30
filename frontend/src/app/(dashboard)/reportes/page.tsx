@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useCallback, useMemo, Fragment } from "react";
 import Link from "next/link";
+import { useSelectedAcademicYear } from "@/components/academic-year-context";
 import {
   paymentsApi,
   reportsApi,
@@ -123,7 +124,7 @@ export default function ReportsPage() {
     null,
   );
   const [matrixCourseId, setMatrixCourseId] = useState<string>("");
-  const [matrixYear, setMatrixYear] = useState<number>(new Date().getFullYear());
+  const selectedYear = useSelectedAcademicYear();
   const [matrixSearch, setMatrixSearch] = useState<string>("");
   const [matrixStatusFilter, setMatrixStatusFilter] = useState<string>("ALL");
   const [loadingMatrix, setLoadingMatrix] = useState<boolean>(true);
@@ -168,7 +169,6 @@ export default function ReportsPage() {
     setLoadingMatrix(true);
     try {
       const data = await reportsApi.getMatrix({
-        year: matrixYear,
         courseId: matrixCourseId ? Number(matrixCourseId) : undefined,
         status: matrixStatusFilter !== "ALL" ? matrixStatusFilter : undefined,
         search: matrixSearch.trim() || undefined,
@@ -191,7 +191,7 @@ export default function ReportsPage() {
     } finally {
       setLoadingMatrix(false);
     }
-  }, [matrixYear, matrixCourseId, matrixStatusFilter, matrixSearch]);
+  }, [matrixCourseId, matrixStatusFilter, matrixSearch]);
 
   useEffect(() => {
     if (activeTab === "matrix") {
@@ -294,7 +294,6 @@ export default function ReportsPage() {
             ? matrixCourseId || undefined
             : appliedFilters.courseId || undefined,
         studentId: appliedFilters.studentId || undefined,
-        year: matrixYear,
       });
       const dateStr = new Date().toISOString().split("T")[0];
       downloadBlob(blob, `Reporte_Sabana_Cobranzas_${dateStr}.xlsx`);
@@ -528,7 +527,7 @@ export default function ReportsPage() {
                     {formatCLP(matrixData.totalInvoiced)}
                   </p>
                   <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                    Compromiso escolar año {matrixYear}
+                    Compromiso escolar · {selectedYear?.label ?? "Sin período seleccionado"}
                   </p>
                 </div>
 
@@ -604,18 +603,6 @@ export default function ReportsPage() {
                         {c.name}
                       </option>
                     ))}
-                  </select>
-                </NativeSelectField>
-
-                <NativeSelectField>
-                  <select
-                    value={matrixYear}
-                    onChange={(e) => setMatrixYear(Number(e.target.value))}
-                    className="h-10 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-xs text-white outline-none"
-                  >
-                    <option value={2026}>Año Escolar 2026</option>
-                    <option value={2025}>Año Escolar 2025</option>
-                    <option value={2027}>Año Escolar 2027</option>
                   </select>
                 </NativeSelectField>
 
