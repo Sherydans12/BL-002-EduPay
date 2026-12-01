@@ -35,11 +35,13 @@ interface SettledSearch<T> {
 export function usePersonSearch<T>(
   raw: string,
   search: (query: string) => Promise<PersonSearchResult<T>>,
-  options: { enabled?: boolean; scopeKey?: string } = {},
+  options: { enabled?: boolean; scopeKey?: string; allowEmpty?: boolean } = {},
 ): PersonSearchState<T> {
   const enabled = options.enabled ?? true;
   const scopeKey = options.scopeKey ?? "";
-  const query = enabled ? normalizePersonQuery(raw) : null;
+  const query = enabled
+    ? normalizePersonQuery(raw) ?? (options.allowEmpty && !raw.trim() ? "" : null)
+    : null;
   const [attempt, setAttempt] = useState(0);
   const requestKey =
     query === null ? null : `${scopeKey}\u0000${attempt}\u0000${query}`;

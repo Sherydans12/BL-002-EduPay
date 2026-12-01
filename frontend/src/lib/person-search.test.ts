@@ -77,6 +77,16 @@ describe("person search", () => {
     expect(guardiansGetAll).toHaveBeenCalledWith(1, PERSON_SEARCH_LIMIT, "pérez");
   });
 
+  it("pages through the guardian directory before or after entering a search", async () => {
+    guardiansGetAll.mockResolvedValue(page([], 240));
+    await searchGuardians("", 11);
+    await searchGuardians("pérez", 2);
+    expect(guardiansGetAll).toHaveBeenNthCalledWith(1, 11, PERSON_SEARCH_LIMIT, "");
+    expect(guardiansGetAll).toHaveBeenNthCalledWith(2, 2, PERSON_SEARCH_LIMIT, "pérez");
+    expect(personSearchStatusText({ query: "", loading: false, error: null, shown: 20, total: 240, offset: 200 }))
+      .toBe("Mostrando 201–220 de 240.");
+  });
+
   it("loads a family by guardian without walking the whole roster", async () => {
     studentsGetAll
       .mockResolvedValueOnce(page([syntheticStudent(1, 9)], 2, 1, 2))

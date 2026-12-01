@@ -122,7 +122,7 @@ export class GuardiansService {
     const [data, total] = await Promise.all([
       this.prisma.guardian.findMany({
         where,
-        orderBy: { name: 'asc' },
+        orderBy: [{ name: 'asc' }, { id: 'asc' }],
         include: {
           students: {
             where: { deletedAt: null },

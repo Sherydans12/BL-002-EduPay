@@ -16,7 +16,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import type { PersonSearchResult } from "@/lib/person-search";
-import { personSearchStatusText } from "@/lib/person-search";
+import { PERSON_SEARCH_LIMIT, personSearchStatusText } from "@/lib/person-search";
 import { usePersonSearch } from "@/lib/use-person-search";
 
 export type PersonSearchPickerProps<T extends { id: number }> = {
@@ -27,7 +27,6 @@ export type PersonSearchPickerProps<T extends { id: number }> = {
   placeholder: string;
   searchPlaceholder: string;
   searchAriaLabel: string;
-  search: (query: string) => Promise<PersonSearchResult<T>>;
   /** Vuelve a consultar cuando cambia un filtro externo (p. ej. curso). */
   scopeKey?: string;
   renderItem: (item: T) => ReactNode;
@@ -40,35 +39,52 @@ export type PersonSearchPickerProps<T extends { id: number }> = {
   disabled?: boolean;
   triggerClassName?: string;
   contentClassName?: string;
-};
+} & (
+  | { paginated?: false; search: (query: string) => Promise<PersonSearchResult<T>> }
+  | { paginated: true; search: (query: string, page: number) => Promise<PersonSearchResult<T>> }
+);
 
 /**
  * Selector de personas que busca en el servidor (nombre o RUT) con resultados
  * acotados. Reemplaza las listas que cargaban el padrón completo en el DOM.
  */
-export function PersonSearchPicker<T extends { id: number }>({
-  id,
-  selectedLabel,
-  placeholder,
-  searchPlaceholder,
-  searchAriaLabel,
-  search,
-  scopeKey,
-  renderItem,
-  onSelect,
-  clearLabel,
-  onClear,
-  keepOpenOnSelect = false,
-  disabled = false,
-  triggerClassName,
-  contentClassName,
-}: PersonSearchPickerProps<T>) {
+export function PersonSearchPicker<T extends { id: number }>(
+  props: PersonSearchPickerProps<T>,
+) {
+  const {
+    id,
+    selectedLabel,
+    placeholder,
+    searchPlaceholder,
+    searchAriaLabel,
+    paginated,
+    scopeKey,
+    renderItem,
+    onSelect,
+    clearLabel,
+    onClear,
+    keepOpenOnSelect = false,
+    disabled = false,
+    triggerClassName,
+    contentClassName,
+  } = props;
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  const [page, setPage] = useState(1);
+  const search = props.paginated ? (query: string) => props.search(query, page) : props.search;
   const result = usePersonSearch(text, search, {
     enabled: open,
-    ...(scopeKey !== undefined ? { scopeKey } : {}),
+    allowEmpty: paginated,
+    scopeKey: paginated ? JSON.stringify([scopeKey, page]) : scopeKey,
   });
+  const offset = (page - 1) * PERSON_SEARCH_LIMIT;
+  const hasNext = page * PERSON_SEARCH_LIMIT < result.total;
+
+  function resetAndClose() {
+    setText("");
+    setPage(1);
+    setOpen(false);
+  }
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -101,7 +117,10 @@ export function PersonSearchPicker<T extends { id: number }>({
             aria-label={searchAriaLabel}
             placeholder={searchPlaceholder}
             value={text}
-            onValueChange={setText}
+            onValueChange={(value) => {
+              setText(value);
+              setPage(1);
+            }}
           />
           <div
             role="status"
@@ -115,6 +134,7 @@ export function PersonSearchPicker<T extends { id: number }>({
                 error: result.error,
                 shown: result.items.length,
                 total: result.total,
+                offset: paginated ? offset : undefined,
               })}
             </span>
             {result.error ? (
@@ -134,8 +154,7 @@ export function PersonSearchPicker<T extends { id: number }>({
                   value="__clear__"
                   onSelect={() => {
                     onClear();
-                    setText("");
-                    setOpen(false);
+                    resetAndClose();
                   }}
                   className="cursor-pointer text-[var(--color-text-secondary)]"
                 >
@@ -148,10 +167,7 @@ export function PersonSearchPicker<T extends { id: number }>({
                   value={`person-${item.id}`}
                   onSelect={() => {
                     onSelect(item);
-                    if (!keepOpenOnSelect) {
-                      setText("");
-                      setOpen(false);
-                    }
+                    if (!keepOpenOnSelect) resetAndClose();
                   }}
                   className="cursor-pointer"
                 >
@@ -161,6 +177,27 @@ export function PersonSearchPicker<T extends { id: number }>({
             </CommandGroup>
           </CommandList>
         </Command>
+        {paginated && (page > 1 || hasNext) && (
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--color-border)] px-3 py-2">
+            <button
+              type="button"
+              onClick={() => setPage((current) => current - 1)}
+              disabled={page === 1}
+              className="min-h-9 rounded-md px-2 text-sm text-white hover:bg-[var(--color-surface-hover)] focus-visible:outline-2 disabled:opacity-40"
+            >
+              Anterior
+            </button>
+            <span className="text-xs text-[var(--color-text-secondary)]">Página {page}</span>
+            <button
+              type="button"
+              onClick={() => setPage((current) => current + 1)}
+              disabled={!hasNext || result.loading}
+              className="min-h-9 rounded-md px-2 text-sm text-white hover:bg-[var(--color-surface-hover)] focus-visible:outline-2 disabled:opacity-40"
+            >
+              Siguiente
+            </button>
+          </div>
+        )}
       </PopoverContent>
     </Popover>
   );

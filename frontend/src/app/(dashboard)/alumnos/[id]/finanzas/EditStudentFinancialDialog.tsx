@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
+import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -11,6 +11,8 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { PersonSearchPicker } from "@/components/person-search-picker";
+import { searchGuardians } from "@/lib/person-search";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import { formatRut, sanitizeRutInput, isValidRut } from "@/lib/rut";
 import { studentsApi } from "@/lib/api";
@@ -31,7 +33,6 @@ interface EditStudentFinancialDialogProps {
   onOpenChange: (open: boolean) => void;
   student: Student | null;
   courses: Course[];
-  guardians: Guardian[];
   onSaved: () => void | Promise<void>;
 }
 
@@ -40,7 +41,7 @@ interface StudentFormValues {
   lastName: string;
   rut: string;
   courseId: number;
-  guardianId: number;
+  guardian: Guardian | null;
   status: StudentStatus;
 }
 
@@ -49,7 +50,6 @@ export function EditStudentFinancialDialog({
   onOpenChange,
   student,
   courses,
-  guardians,
   onSaved,
 }: EditStudentFinancialDialogProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -59,11 +59,10 @@ export function EditStudentFinancialDialog({
     handleSubmit,
     reset,
     setValue,
-    watch,
+    control,
     formState: { errors },
   } = useForm<StudentFormValues>();
 
-  const selectedGuardianId = watch("guardianId");
   // ADR-0028: with Académico as authority only the guardian is edited here.
   const academicLocked = useAcademicAuthority() !== "local";
 
@@ -91,7 +90,7 @@ export function EditStudentFinancialDialog({
       lastName: lName,
       rut: student.rut ? formatRut(student.rut) : "",
       courseId: student.courseId,
-      guardianId: student.guardianId,
+      guardian: student.guardian ?? null,
       status: student.status ?? "ACTIVE",
     });
   }, [open, student, reset]);
@@ -101,16 +100,15 @@ export function EditStudentFinancialDialog({
     (s) => Number(s.id) !== Number(student?.id),
   );
 
-  const selectedGuardian = guardians.find((g) => g.id === Number(selectedGuardianId));
-
   const onSubmit = async (values: StudentFormValues) => {
-    if (!student) return;
+    if (!student || !values.guardian) return;
+    const guardianId = values.guardian.id;
 
     if (academicLocked) {
       setIsSubmitting(true);
       try {
         await studentsApi.update(student.id, {
-          guardianId: Number(values.guardianId),
+          guardianId,
         });
         toast.success("Apoderado del alumno actualizado con éxito");
         await onSaved();
@@ -138,7 +136,7 @@ export function EditStudentFinancialDialog({
         lastName: values.lastName.trim(),
         rut: formattedRut,
         courseId: Number(values.courseId),
-        guardianId: Number(values.guardianId),
+        guardianId,
         status: values.status,
       });
 
@@ -158,10 +156,10 @@ export function EditStudentFinancialDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto bg-[var(--color-surface)] border-[var(--color-border)] text-white shadow-2xl">
+      <DialogContent className="max-h-[calc(100dvh-7.5rem)] overflow-y-auto sm:max-h-[90dvh] sm:max-w-xl bg-[var(--color-surface)] border-[var(--color-border)] text-white shadow-2xl">
         <DialogHeader className="border-b border-[var(--color-border)]/80 pb-3.5">
           <DialogTitle className="flex items-center gap-2.5 text-lg font-bold text-white">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-blue-500/20 text-blue-400">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-blue-500/20 text-blue-400">
               <User className="size-5" />
             </div>
             <span>Editar Información del Alumno</span>
@@ -196,7 +194,7 @@ export function EditStudentFinancialDialog({
           )}
 
           {academicLocked && (
-            <div className="mb-4">
+            <div className="mb-4 max-sm:[&_a]:ml-7 max-sm:[&_[role=note]>div]:min-w-[80%]">
               <AcademicAuthorityNotice>
                 Nombre, RUT, curso y estado se corrigen en Académico. Aquí
                 solo cambias el apoderado.
@@ -305,26 +303,45 @@ export function EditStudentFinancialDialog({
 
             {/* Apoderado Asignado */}
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
+              <label htmlFor="financial-guardian" className="block text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
                 Apoderado Titular / Tutor *
               </label>
-              <NativeSelectField>
-                <select
-                  {...register("guardianId", { required: "Apoderado requerido" })}
-                  className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2.5 text-xs text-white outline-none"
-                >
-                  {guardians.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} {g.rut ? `(RUT: ${g.rut})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </NativeSelectField>
-              {selectedGuardian && (
-                <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                  Contacto: {selectedGuardian.email || "Sin email"} &bull; {selectedGuardian.phone || "Sin teléfono"}
-                </p>
-              )}
+              <Controller
+                name="guardian"
+                control={control}
+                rules={{ required: "Selecciona un apoderado." }}
+                render={({ field }) => (
+                  <>
+                    <PersonSearchPicker
+                      id="financial-guardian"
+                      placeholder="Seleccionar apoderado"
+                      selectedLabel={field.value ? [field.value.name, field.value.rut].filter(Boolean).join(" · ") : null}
+                      searchPlaceholder="Buscar por nombre o RUT"
+                      searchAriaLabel="Buscar apoderado por nombre o RUT"
+                      search={searchGuardians}
+                      paginated
+                      disabled={isSubmitting}
+                      onSelect={field.onChange}
+                      renderItem={(guardian) => (
+                        <div className="min-w-0">
+                          <div className="break-words">{guardian.name}</div>
+                          {(guardian.rut || guardian.email) && (
+                            <div className="break-words text-xs text-[var(--color-text-secondary)]">
+                              {[guardian.rut, guardian.email].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    />
+                    {field.value && (
+                      <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                        {field.value.email || "Sin correo"} · {field.value.phone || "Sin teléfono"}
+                      </p>
+                    )}
+                  </>
+                )}
+              />
+              {errors.guardian && <p role="alert" className="mt-1 text-xs text-red-400">{errors.guardian.message}</p>}
             </div>
 
             {/* Estado de Matrícula */}

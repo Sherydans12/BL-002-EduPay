@@ -31,14 +31,13 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { chargesApi, guardiansApi, resolveUploadUrl, studentsApi } from "@/lib/api";
+import { chargesApi, resolveUploadUrl, studentsApi } from "@/lib/api";
 import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import type {
   AccountStatementPayment,
   Charge,
   ChargeStatus,
   Course,
-  Guardian,
   NotificationLog,
   NotificationStatus,
   Student,
@@ -187,13 +186,11 @@ export default function StudentFinancialStatementPage() {
 
   // References and edit modals
   const [courses, setCourses] = useState<Course[]>([]);
-  const [guardians, setGuardians] = useState<Guardian[]>([]);
   const [editStudentOpen, setEditStudentOpen] = useState(false);
   const [editGuardianOpen, setEditGuardianOpen] = useState(false);
 
   useEffect(() => {
     fetchAllCourses().then(setCourses).catch(() => {});
-    guardiansApi.getAll(1, 200).then((res) => setGuardians(res.data)).catch(() => {});
   }, []);
 
   const fetchFinancialStatement = useCallback(async (isCurrent: () => boolean = () => true) => {
@@ -1061,7 +1058,6 @@ export default function StudentFinancialStatementPage() {
         onOpenChange={setEditStudentOpen}
         student={student}
         courses={courses}
-        guardians={guardians}
         onSaved={fetchFinancialStatement}
       />
 
