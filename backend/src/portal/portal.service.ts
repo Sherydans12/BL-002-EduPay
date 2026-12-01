@@ -158,9 +158,8 @@ export class PortalService {
         };
       });
 
-      const current = student.enrollments?.find(
-        ({ academicYear, status }) =>
-          academicYear.label === '2027' && status === 'ACTIVE',
+      const enrollment2027 = student.enrollments?.find(
+        ({ academicYear }) => academicYear.label === '2027',
       );
       const priorBalance = installments.reduce(
         (total, charge) =>
@@ -177,21 +176,22 @@ export class PortalService {
             ({ academicYear }) => academicYear.label === '2026',
           ),
         );
+      const registration = enrollment2027 && {
+        id: enrollment2027.id,
+        course: enrollment2027.course.name,
+        returning,
+        priorBalance,
+        nationalIdType: student.nationalIdType ?? 'RUN',
+      };
       return {
         id: student.id,
         rut: student.rut,
         name: student.name,
-        ...(current
-          ? {
-              enrollment2027: {
-                id: current.id,
-                course: current.course.name,
-                returning,
-                priorBalance,
-                nationalIdType: student.nationalIdType ?? 'RUN',
-              },
-            }
-          : {}),
+        ...(registration && enrollment2027?.status === 'ACTIVE'
+          ? { enrollment2027: registration }
+          : registration && !returning
+            ? { historicalEnrollment2027: registration }
+            : {}),
         course: student.course
           ? {
               id: student.course?.id ?? null,
@@ -334,7 +334,9 @@ export class PortalService {
             cardLast4: dto.cardNumber,
             totalAmount: dto.amount,
             method: dto.paymentMethod,
-            paymentDate: new Date(),
+            paymentDate: dto.paymentDate
+              ? new Date(dto.paymentDate)
+              : new Date(),
             source: PaymentSource.PORTAL,
             isBoletaPending: true,
           },

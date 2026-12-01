@@ -5,6 +5,7 @@ import {
   ArrayUnique,
   Equals,
   IsArray,
+  IsDateString,
   IsEmail,
   IsInt,
   IsNotEmpty,
@@ -40,6 +41,14 @@ export class SyncPortalPaymentDto {
   @IsString()
   @Equals(PaymentMethod.WEBPAY)
   paymentMethod: PaymentMethod;
+
+  @ApiPropertyOptional({
+    example: '2026-12-01T12:30:00.000Z',
+    description: 'Fecha efectiva informada por Webpay',
+  })
+  @IsOptional()
+  @IsDateString({ strict: true })
+  paymentDate?: string;
 
   @ApiPropertyOptional({ example: '1213', maxLength: 50 })
   @IsOptional()

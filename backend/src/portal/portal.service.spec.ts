@@ -236,6 +236,49 @@ describe('PortalService', () => {
     });
   });
 
+  it('conserva el acceso a documentos por alumno después de inactivar la matrícula de ingreso', async () => {
+    const enrollment = (
+      id: number,
+      label: string,
+      status: string,
+      name: string,
+    ) => ({
+      id,
+      status,
+      academicYear: { label },
+      course: { name },
+    });
+    prisma.guardian.findFirst.mockResolvedValue({
+      students: [
+        {
+          id: 1,
+          enrollments: [enrollment(17, '2027', 'INACTIVE', '1° Básico A')],
+          charges: [],
+        },
+        {
+          id: 2,
+          enrollments: [
+            enrollment(21, '2026', 'INACTIVE', '1° Básico B'),
+            enrollment(27, '2027', 'ACTIVE', '2° Básico B'),
+          ],
+          charges: [],
+        },
+      ],
+    });
+
+    const { students } = await service.getGuardianStatement('12.345.678-9');
+    expect(students[0].enrollment2027).toBeUndefined();
+    expect(students[0].historicalEnrollment2027).toMatchObject({
+      id: 17,
+      returning: false,
+    });
+    expect(students[1].enrollment2027).toMatchObject({
+      id: 27,
+      returning: true,
+    });
+    expect(students[1].historicalEnrollment2027).toBeUndefined();
+  });
+
   it('retorna arreglos vacíos y deuda cero si el apoderado no tiene alumnos', async () => {
     prisma.guardian.findFirst.mockResolvedValue({
       rut: '11.111.111-1',
