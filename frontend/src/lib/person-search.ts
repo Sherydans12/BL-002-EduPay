@@ -44,8 +44,9 @@ export async function searchStudents(
 
 export async function searchGuardians(
   query: string,
+  page = 1,
 ): Promise<PersonSearchResult<Guardian>> {
-  const res = await guardiansApi.getAll(1, PERSON_SEARCH_LIMIT, query);
+  const res = await guardiansApi.getAll(page, PERSON_SEARCH_LIMIT, query);
   return { items: res.data, total: res.meta.total };
 }
 
@@ -111,13 +112,20 @@ export function personSearchStatusText(state: {
   error: string | null;
   shown: number;
   total: number;
+  offset?: number;
 }): string {
-  if (!state.query) {
+  if (state.query === null) {
     return `Escribe al menos ${PERSON_SEARCH_MIN_LENGTH} caracteres para buscar.`;
   }
   if (state.loading) return "Buscando…";
   if (state.error) return state.error;
   if (state.total === 0) return "No se encontraron resultados.";
+  if (state.offset !== undefined) {
+    if (state.shown === 0) return "No hay resultados en esta página.";
+    if (state.total > state.shown) {
+      return `Mostrando ${state.offset + 1}–${state.offset + state.shown} de ${state.total}.`;
+    }
+  }
   if (state.total > state.shown) {
     return `Mostrando ${state.shown} de ${state.total}. Escribe más para acotar.`;
   }
