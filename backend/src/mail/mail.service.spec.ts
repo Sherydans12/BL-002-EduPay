@@ -24,6 +24,7 @@ describe('MailService', () => {
   };
   const send = jest.fn();
   const sendBatch = jest.fn();
+  const listEmails = jest.fn();
   let configGet: jest.Mock;
 
   beforeEach(async () => {
@@ -53,8 +54,32 @@ describe('MailService', () => {
 
     service = module.get(MailService);
     Object.defineProperty(service, 'resend', {
-      value: { emails: { send }, batch: { send: sendBatch } },
+      value: { emails: { send, list: listEmails }, batch: { send: sendBatch } },
     });
+  });
+
+  it('returns only delivery results for the requested provider IDs', async () => {
+    listEmails.mockResolvedValueOnce({
+      data: {
+        has_more: false,
+        data: [
+          { id: 'known-delivered', last_event: 'opened' },
+          { id: 'known-pending', last_event: 'sent' },
+          { id: 'foreign-id', last_event: 'bounced' },
+        ],
+      },
+      error: null,
+    });
+    await expect(
+      service.getRecentDeliveryStatuses(
+        new Set(['known-delivered', 'known-pending']),
+      ),
+    ).resolves.toEqual({
+      checked: 2,
+      byStatus: { DELIVERED: ['known-delivered'] },
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(sendBatch).not.toHaveBeenCalled();
   });
 
   it('creates separate emails for each annual recipient and preserves the batch key', async () => {

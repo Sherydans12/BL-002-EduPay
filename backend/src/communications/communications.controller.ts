@@ -24,7 +24,10 @@ import { FindSentCommunicationsQueryDto } from './dto/find-sent-communications-q
 import { PreviewEmailTemplateQueryDto } from './dto/preview-email-template-query.dto';
 import { RetryCommunicationParamsDto } from './dto/retry-communication-params.dto';
 import { SendCustomCommunicationDto } from './dto/send-custom-communication.dto';
-import { SendAcademicYearCommunicationDto } from './dto/send-academic-year-communication.dto';
+import {
+  AcademicYearCommunicationProgressDto,
+  SendAcademicYearCommunicationDto,
+} from './dto/send-academic-year-communication.dto';
 import { UpdateTenantEmailConfigDto } from './dto/update-tenant-email-config.dto';
 
 @ApiTags('communications')
@@ -71,6 +74,23 @@ export class CommunicationsController {
     @Body() dto: SendAcademicYearCommunicationDto,
   ) {
     return this.communicationsService.sendAcademicYearBatch(yearId, dto);
+  }
+
+  @Post('custom/academic-year/:yearId/progress')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  getAcademicYearProgress(
+    @Param('yearId', ParseIntPipe) yearId: number,
+    @Body() dto: AcademicYearCommunicationProgressDto,
+  ) {
+    return this.communicationsService.getAcademicYearProgress(yearId, dto);
+  }
+
+  @Post('delivery/sync')
+  @UseGuards(PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  syncDeliveryStatuses() {
+    return this.communicationsService.syncDeliveryStatuses();
   }
 
   @Get('templates/preview')

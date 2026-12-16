@@ -433,6 +433,7 @@ export interface SentCommunication {
   status: DeliveryStatus;
   metadata?: Record<string, unknown> | null;
   errorMessage?: string | null;
+  resendEmailId?: string | null;
   createdAt: string;
 }
 
@@ -917,10 +918,27 @@ export const communicationsApi = {
     yearId: number,
     data: { subject: string; message: string; audienceVersion: string; offset: number },
   ) =>
-    request<{ sent: number; previouslySent: number; nextOffset: number }>(
+    request<{
+      sent: number;
+      previouslySent: number;
+      nextOffset: number;
+      blocked?: { code: string; count: number };
+    }>(
       `/v1/communications/custom/academic-year/${yearId}`,
+      { method: "POST", body: JSON.stringify({ ...data, reportBlocked: true }) },
+    ),
+  getAcademicYearProgress: (
+    yearId: number,
+    data: { subject: string; message: string; audienceVersion: string },
+  ) =>
+    request<{ confirmed: number; total: number }>(
+      `/v1/communications/custom/academic-year/${yearId}/progress`,
       { method: "POST", body: JSON.stringify(data) },
     ),
+  syncDeliveryStatuses: () =>
+    request<{ checked: number; updated: number }>("/v1/communications/delivery/sync", {
+      method: "POST",
+    }),
   retry: (id: string) =>
     request<SentCommunication>(`/v1/communications/${id}/retry`, {
       method: "POST",

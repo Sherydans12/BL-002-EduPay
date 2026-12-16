@@ -86,12 +86,26 @@ const STATUS_CLASS: Record<DeliveryStatus, string> = {
 };
 
 const STATUS_LABEL: Record<DeliveryStatus, string> = {
-  SENT: "Enviado a Resend",
+  SENT: "Aceptado por Resend",
   DELIVERED: "Entregado",
   BOUNCED: "Rebotado",
   COMPLAINED: "Marcado como spam",
   FAILED: "Fallido",
 };
+
+function deliveryLabel(row: SentCommunication) {
+  if (row.metadata?.annualBlockCode) return "Lote rechazado";
+  if (row.status === "DELIVERED" && !row.resendEmailId) return "Simulado";
+  return STATUS_LABEL[row.status];
+}
+
+function communicationOrigin(row: SentCommunication) {
+  if (row.metadata?.isCustomMessage) {
+    const year = row.metadata.academicYear;
+    return typeof year === "string" ? `Manual · Año ${year}` : "Manual";
+  }
+  return typeof row.metadata?.chargesCount === "number" ? "Manual" : "Automático";
+}
 
 function formatDateTime(value: string) {
   return new Intl.DateTimeFormat("es-CL", {
@@ -137,6 +151,7 @@ export function CommunicationsInbox() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [retryTarget, setRetryTarget] = useState<SentCommunication | null>(null);
   const [retrying, setRetrying] = useState(false);
+  const [syncingDelivery, setSyncingDelivery] = useState(false);
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -198,6 +213,37 @@ export function CommunicationsInbox() {
     setStatus("ALL");
     setPage(1);
   };
+
+  async function refreshDeliveryHistory() {
+    setSyncingDelivery(true);
+    try {
+      const { checked, updated } = await communicationsApi.syncDeliveryStatuses();
+      toast.success(
+        checked > 0
+          ? `Resend confirmó ${updated} cambios en ${checked} correos consultados.`
+          : "No hay entregas recientes para actualizar.",
+      );
+    } catch (error: unknown) {
+      toast.error(
+        error instanceof Error ? error.message : "No se pudo consultar Resend.",
+      );
+    } finally {
+      await Promise.all([fetchCommunications(), fetchStats()]);
+      setSyncingDelivery(false);
+    }
+  }
+
+  function viewMessageHistory(subject: string) {
+    clearFilters();
+    setSearchTerm(subject);
+    setDebouncedSearch(subject);
+    if (debouncedSearch === subject && page === 1 && type === "ALL" && status === "ALL") {
+      void fetchCommunications();
+    }
+    window.requestAnimationFrame(() => {
+      document.getElementById("historial-correos")?.scrollIntoView({ block: "start" });
+    });
+  }
 
   const retryCommunication = async () => {
     if (!retryTarget) return;
@@ -290,7 +336,7 @@ export function CommunicationsInbox() {
           <div className="glass rounded-2xl border border-[var(--color-border)] p-4 shadow-sm">
             <div className="flex items-center justify-between">
               <span className="text-xs font-medium text-[var(--color-text-muted)]">
-                Total Envíos
+                Registros de envío
               </span>
               <span className="flex size-7 items-center justify-center rounded-lg bg-blue-500/10 text-blue-400">
                 <Send className="size-3.5" />
@@ -300,7 +346,7 @@ export function CommunicationsInbox() {
               {stats?.totalSent ?? total}
             </p>
             <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-              Correos emitidos por el colegio
+              Incluye intentos fallidos y simulaciones
             </p>
           </div>
 
@@ -315,14 +361,14 @@ export function CommunicationsInbox() {
             </div>
             <div className="mt-2 flex items-baseline gap-2">
               <span className="text-2xl font-bold text-emerald-400">
-                {stats?.deliveryRate ?? 100}%
+                {stats ? `${stats.deliveryRate}%` : "—"}
               </span>
               <span className="text-xs text-[var(--color-text-muted)]">
                 ({stats?.deliveredCount ?? 0} entregados)
               </span>
             </div>
             <p className="mt-1 text-[11px] text-emerald-300/80">
-              {stats?.sentViaResendCount ? `${stats.sentViaResendCount} en tránsito` : "Entregabilidad óptima"}
+              {stats?.sentViaResendCount ?? 0} aceptados sin confirmación de entrega
             </p>
           </div>
 
@@ -373,17 +419,28 @@ export function CommunicationsInbox() {
         </div>
 
         {/* Tabla Principal y Filtros */}
-        <section className="glass overflow-hidden rounded-2xl border border-[var(--color-border)] shadow-xl">
+        <section id="historial-correos" className="glass scroll-mt-6 overflow-hidden rounded-2xl border border-[var(--color-border)] shadow-xl">
           <header className="border-b border-[var(--color-border)] px-6 py-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <p className="font-semibold text-white">Historial de Notificaciones</p>
+                <h2 className="font-semibold text-white">Historial de correos</h2>
                 <p className="text-xs text-[var(--color-text-muted)]">
-                  Registro ordenado cronológicamente con estados de entrega en tiempo real
+                  Consulta comunicados manuales, avisos automáticos y el resultado de cada envío.
                 </p>
               </div>
-              <div className="text-xs text-[var(--color-text-muted)]">
-                Mostrando {communications.length} de {total} registros
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-xs text-[var(--color-text-muted)]">
+                  Mostrando {communications.length} de {total} registros
+                </p>
+                <button
+                  type="button"
+                  onClick={refreshDeliveryHistory}
+                  disabled={syncingDelivery}
+                  className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-[var(--color-border)] px-3 text-xs font-semibold text-white hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
+                >
+                  <RefreshCw aria-hidden="true" className="size-3.5" />
+                  {syncingDelivery ? "Consultando Resend…" : "Actualizar entregas"}
+                </button>
               </div>
             </div>
 
@@ -393,7 +450,7 @@ export function CommunicationsInbox() {
                 <Input
                   value={searchTerm}
                   onChange={(event) => setSearchTerm(event.target.value)}
-                  placeholder="Buscar por email, apoderado, alumno o asunto..."
+                  placeholder="Buscar por correo, destinatario o asunto…"
                   className="h-10 border-[var(--color-border)] bg-[var(--color-bg)] pl-9 text-xs text-white"
                 />
               </div>
@@ -431,7 +488,7 @@ export function CommunicationsInbox() {
                 <SelectContent align="start">
                   <SelectItem value="ALL">Todos los estados</SelectItem>
                   <SelectItem value="DELIVERED">Entregado</SelectItem>
-                  <SelectItem value="SENT">Enviado a Resend</SelectItem>
+                  <SelectItem value="SENT">Aceptado por Resend</SelectItem>
                   <SelectItem value="BOUNCED">Rebotado</SelectItem>
                   <SelectItem value="FAILED">Fallido</SelectItem>
                   <SelectItem value="COMPLAINED">Marcado como spam</SelectItem>
@@ -491,7 +548,7 @@ export function CommunicationsInbox() {
                           className={`${STATUS_CLASS[communication.status]} gap-1 text-[11px]`}
                         >
                           <StatusIcon className="size-3" />
-                          {STATUS_LABEL[communication.status]}
+                          {deliveryLabel(communication)}
                         </Badge>
                       );
 
@@ -542,6 +599,9 @@ export function CommunicationsInbox() {
                             <Badge className={`${TYPE_CLASS[communication.type]} text-[11px]`}>
                               {TYPE_LABELS[communication.type]}
                             </Badge>
+                            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                              {communicationOrigin(communication)}
+                            </p>
                           </td>
 
                           <td className="whitespace-nowrap px-6 py-3.5">
@@ -618,7 +678,7 @@ export function CommunicationsInbox() {
                       {TYPE_LABELS[selected.type]}
                     </Badge>
                     <Badge className={STATUS_CLASS[selected.status]}>
-                      {STATUS_LABEL[selected.status]}
+                      {deliveryLabel(selected)}
                     </Badge>
                   </div>
                   <SheetTitle className="mt-2 text-lg font-bold text-white">
@@ -630,6 +690,13 @@ export function CommunicationsInbox() {
                 </SheetHeader>
 
                 <div className="flex-1 space-y-4 overflow-y-auto p-6 text-xs">
+                  <dl className="grid gap-2 text-sm text-[var(--color-text-secondary)]">
+                    <div><dt className="inline font-semibold text-white">Origen</dt> · <dd className="inline">{communicationOrigin(selected)}</dd></div>
+                    <div><dt className="inline font-semibold text-white">Registro</dt> · <dd className="inline">{formatDateTime(selected.createdAt)}</dd></div>
+                    {selected.resendEmailId && (
+                      <div><dt className="inline font-semibold text-white">ID de Resend</dt> · <dd className="inline break-all">{selected.resendEmailId}</dd></div>
+                    )}
+                  </dl>
                   {/* Error Alert Box */}
                   {selected.errorMessage && (
                     <div className="rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-red-100">
@@ -777,6 +844,7 @@ export function CommunicationsInbox() {
         <SendCustomCommunicationModal
           open={customMsgModalOpen}
           onOpenChange={setCustomMsgModalOpen}
+          onViewHistory={viewMessageHistory}
           onSent={() => {
             void fetchCommunications();
             void fetchStats();

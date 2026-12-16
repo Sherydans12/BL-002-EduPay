@@ -1,5 +1,9 @@
-import { INestApplication } from '@nestjs/common';
-import { EnrollmentStatus } from '@prisma/client';
+import { BadGatewayException, INestApplication } from '@nestjs/common';
+import {
+  CommunicationType,
+  DeliveryStatus,
+  EnrollmentStatus,
+} from '@prisma/client';
 import request from 'supertest';
 import { App } from 'supertest/types';
 import { AuthService } from '../src/auth/auth.service';
@@ -201,11 +205,121 @@ describe('Academic year communications (e2e)', () => {
     try {
       await api().get(route(yearId)).set(auth()).expect(403);
       await api().post(route(yearId)).set(auth()).send({}).expect(403);
+      await api()
+        .post(`${route(yearId)}/progress`)
+        .set(auth())
+        .send({})
+        .expect(403);
+      await api()
+        .post('/api/v1/communications/delivery/sync')
+        .set(auth())
+        .expect(403);
     } finally {
       await prisma.role.update({
         where: { id: roleId },
         data: { permissions: { connect: { action: 'manage:payments' } } },
       });
+    }
+  });
+
+  it('records a quota rejection and resumes without duplicating accepted emails', async () => {
+    const {
+      body: { data: preview },
+    } = await api().get(route(yearId)).set(auth()).expect(200);
+    const draft = {
+      subject: `Recordatorio con cuota agotada ${Date.now()}`,
+      message: 'Prueba sintética de reanudación del lote',
+      audienceVersion: preview.version,
+    };
+    const quotaError = new BadGatewayException({
+      code: 'ACADEMIC_YEAR_MAIL_QUOTA',
+    });
+    const sendBatch = (reportBlocked = true) =>
+      api()
+        .post(route(yearId))
+        .set(auth())
+        .send({ ...draft, offset: 0, reportBlocked });
+    const progress = () =>
+      api()
+        .post(`${route(yearId)}/progress`)
+        .set(auth())
+        .send(draft);
+    send.mockRejectedValueOnce(quotaError).mockRejectedValueOnce(quotaError);
+    const blocked = await sendBatch().expect(201);
+    expect(blocked.body.data).toMatchObject({
+      blocked: { code: 'ACADEMIC_YEAR_MAIL_QUOTA', count: 1 },
+      nextOffset: 0,
+    });
+    await sendBatch(false).expect(502);
+    expect((await progress().expect(201)).body.data).toEqual({
+      confirmed: 0,
+      total: 1,
+    });
+    const failureWhere = {
+      tenantId,
+      subject: draft.subject,
+      status: DeliveryStatus.FAILED,
+    };
+    expect(await prisma.sentCommunication.count({ where: failureWhere })).toBe(
+      1,
+    );
+
+    const resumed = await sendBatch().expect(201);
+    expect(resumed.body.data).toMatchObject({ sent: 1, nextOffset: 1 });
+    expect((await progress().expect(201)).body.data).toEqual({
+      confirmed: 1,
+      total: 1,
+    });
+    expect(await prisma.sentCommunication.count({ where: failureWhere })).toBe(
+      1,
+    );
+    expect((await sendBatch().expect(201)).body.data).toMatchObject({
+      sent: 0,
+      previouslySent: 1,
+    });
+    await api()
+      .post(`${route(otherYearId)}/progress`)
+      .set(auth())
+      .send(draft)
+      .expect(404);
+  });
+
+  it('only updates delivery records belonging to the authenticated school', async () => {
+    const data = {
+      recipientEmail: 'sync@example.com',
+      type: CommunicationType.ACCOUNT_STATEMENT,
+      subject: 'Sincronización E2E',
+      status: DeliveryStatus.SENT,
+      resendEmailId: 'provider-sync-synthetic',
+    };
+    const local = await prisma.sentCommunication.create({
+      data: { ...data, tenantId },
+    });
+    const foreign = await prisma.sentCommunication.create({
+      data: { ...data, tenantId: 'academic-year-mail-other' },
+    });
+    const lookup = jest
+      .spyOn(app.get(MailService), 'getRecentDeliveryStatuses')
+      .mockResolvedValueOnce({
+        checked: 1,
+        byStatus: { DELIVERED: [data.resendEmailId] },
+      });
+    try {
+      const result = await api()
+        .post('/api/v1/communications/delivery/sync')
+        .set(auth())
+        .expect(201);
+      expect(result.body.data).toEqual({ checked: 1, updated: 1 });
+      expect(
+        await prisma.sentCommunication.findUnique({ where: { id: local.id } }),
+      ).toMatchObject({ status: DeliveryStatus.DELIVERED });
+      expect(
+        await prisma.sentCommunication.findUnique({
+          where: { id: foreign.id },
+        }),
+      ).toMatchObject({ status: DeliveryStatus.SENT });
+    } finally {
+      lookup.mockRestore();
     }
   });
 });
