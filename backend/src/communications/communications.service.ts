@@ -1,15 +1,19 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   forwardRef,
   Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { createHash } from 'node:crypto';
+import { isEmail } from 'class-validator';
 import {
   ChargeStatus,
   CommunicationType,
   DeliveryStatus,
+  EnrollmentStatus,
   Prisma,
 } from '@prisma/client';
 import { tenantContext } from '../core/tenant/tenant.context';
@@ -18,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FindSentCommunicationsQueryDto } from './dto/find-sent-communications-query.dto';
 import { LogCommunicationDto } from './dto/log-communication.dto';
 import { SendCustomCommunicationDto } from './dto/send-custom-communication.dto';
+import { SendAcademicYearCommunicationDto } from './dto/send-academic-year-communication.dto';
 import { UpdateTenantEmailConfigDto } from './dto/update-tenant-email-config.dto';
 
 type SentCommunicationFilters = Pick<
@@ -25,7 +30,20 @@ type SentCommunicationFilters = Pick<
   'search' | 'status' | 'type'
 >;
 
+const academicYearBatchSize = 100;
+
+function hashCommunicationParts(parts: unknown): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
+
+function academicYearDeliveryId(parts: unknown): string {
+  const hex = hashCommunicationParts(parts);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
 type CommunicationMetadata = {
+  isCustomMessage?: boolean;
+  academicYearId?: number;
   amount?: number;
   boletaNumber?: string;
   boletaUrl?: string;
@@ -236,6 +254,144 @@ export class CommunicationsService {
     };
   }
 
+  async getAcademicYearAudience(yearId: number) {
+    const { preview } = await this.resolveAcademicYearAudience(yearId);
+    return preview;
+  }
+
+  async sendAcademicYearBatch(
+    yearId: number,
+    dto: SendAcademicYearCommunicationDto,
+  ) {
+    const tenantId = this.getCurrentTenantId();
+    const subject = dto.subject.trim();
+    const message = dto.message.trim();
+    if (!subject || !message) {
+      throw new BadRequestException('Completa el asunto y el mensaje');
+    }
+
+    const { preview, recipients } =
+      await this.resolveAcademicYearAudience(yearId);
+    if (preview.version !== dto.audienceVersion) {
+      throw new ConflictException(
+        'La lista de apoderados cambió. Revisa los destinatarios nuevamente.',
+      );
+    }
+    if (
+      dto.offset >= recipients.length ||
+      dto.offset % academicYearBatchSize !== 0
+    ) {
+      throw new BadRequestException('No hay destinatarios en este lote');
+    }
+
+    const batch = recipients
+      .slice(dto.offset, dto.offset + academicYearBatchSize)
+      .map((email) => ({
+        email,
+        id: academicYearDeliveryId([tenantId, yearId, subject, message, email]),
+      }));
+    const registered = await this.prisma.sentCommunication.findMany({
+      where: { tenantId, id: { in: batch.map(({ id }) => id) } },
+      select: { id: true },
+    });
+    const registeredIds = new Set(registered.map(({ id }) => id));
+    const pending = batch.filter(({ id }) => !registeredIds.has(id));
+
+    if (pending.length) {
+      const ids = await this.mailService.sendAcademicYearMessageBatch({
+        recipients: pending.map(({ email }) => email),
+        subject,
+        message,
+        idempotencyKey: `academic-year/${hashCommunicationParts(pending.map(({ id }) => id))}`,
+      });
+      await this.prisma.sentCommunication.createMany({
+        data: pending.map(({ id, email }, index) => ({
+          id,
+          tenantId,
+          recipientEmail: email,
+          type: CommunicationType.ACCOUNT_STATEMENT,
+          subject,
+          status: DeliveryStatus.SENT,
+          resendEmailId: ids[index],
+          metadata: {
+            isCustomMessage: true,
+            academicYearId: yearId,
+            academicYear: preview.label,
+          },
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    return {
+      sent: pending.length,
+      previouslySent: registered.length,
+      nextOffset: dto.offset + batch.length,
+    };
+  }
+
+  private async resolveAcademicYearAudience(yearId: number) {
+    const tenantId = this.getCurrentTenantId();
+    const year = await this.prisma.academicYear.findFirst({
+      where: { id: yearId, tenantId },
+      select: { label: true },
+    });
+    if (!year)
+      throw new NotFoundException('El año académico no existe en este colegio');
+
+    const guardians = await this.prisma.guardian.findMany({
+      where: {
+        tenantId,
+        deletedAt: null,
+        students: {
+          some: {
+            tenantId,
+            deletedAt: null,
+            enrollments: {
+              some: {
+                tenantId,
+                academicYearId: yearId,
+                status: EnrollmentStatus.ACTIVE,
+              },
+            },
+          },
+        },
+      },
+      select: { id: true, email: true },
+      orderBy: { id: 'asc' },
+    });
+    const addresses = new Set<string>();
+    let withoutEmail = 0;
+    let sharedEmail = 0;
+    for (const { email } of guardians) {
+      const address = email?.trim().toLowerCase();
+      if (!address || !isEmail(address)) {
+        withoutEmail++;
+      } else if (addresses.has(address)) {
+        sharedEmail++;
+      } else {
+        addresses.add(address);
+      }
+    }
+    const recipients = [...addresses].sort();
+    return {
+      recipients,
+      preview: {
+        label: year.label,
+        version: hashCommunicationParts([
+          tenantId,
+          yearId,
+          year.label,
+          guardians,
+        ]),
+        totalGuardians: guardians.length,
+        deliverable: recipients.length,
+        withoutEmail,
+        sharedEmail,
+      },
+    };
+  }
+
   getEmailSettings() {
     const tenantId = this.getCurrentTenantId();
 
@@ -296,6 +452,11 @@ export class CommunicationsService {
     }
 
     const metadata = this.readMetadata(communication.metadata);
+    if (metadata.isCustomMessage && metadata.academicYearId) {
+      throw new BadRequestException(
+        'Para reenviar un comunicado anual a una dirección corregida, redacta un mensaje individual.',
+      );
+    }
     const student = await this.findStudentForRetry(metadata.studentId);
     const recipientName = communication.recipientName ?? student.guardian.name;
     const studentName = metadata.studentName ?? student.name;

@@ -22,6 +22,7 @@ describe('MailService', () => {
     }),
   };
   const send = jest.fn();
+  const sendBatch = jest.fn();
   let configGet: jest.Mock;
 
   beforeEach(async () => {
@@ -51,8 +52,47 @@ describe('MailService', () => {
 
     service = module.get(MailService);
     Object.defineProperty(service, 'resend', {
-      value: { emails: { send } },
+      value: { emails: { send }, batch: { send: sendBatch } },
     });
+  });
+
+  it('creates separate emails for each annual recipient and preserves the batch key', async () => {
+    const recipients = ['familia-1@example.com', 'familia-2@example.com'];
+    sendBatch.mockResolvedValueOnce({
+      data: { data: [{ id: 'email-1' }, { id: 'email-2' }] },
+      error: null,
+    });
+    await expect(
+      service.sendAcademicYearMessageBatch({
+        recipients,
+        subject: 'Aviso de prueba',
+        message: 'Mensaje sintético',
+        idempotencyKey: 'academic-year/test',
+      }),
+    ).resolves.toEqual(['email-1', 'email-2']);
+    expect(sendBatch).toHaveBeenCalledWith(
+      recipients.map((to) =>
+        expect.objectContaining({ to, subject: 'Aviso de prueba' }),
+      ),
+      { idempotencyKey: 'academic-year/test', batchValidation: 'strict' },
+    );
+  });
+
+  it('does not simulate success or contact Resend when annual email is disabled', async () => {
+    configGet.mockReturnValue(false);
+    await expect(
+      service.sendAcademicYearMessageBatch({
+        recipients: ['familia@example.com'],
+        subject: 'Aviso de prueba',
+        message: 'Mensaje sintético',
+        idempotencyKey: 'academic-year/test',
+      }),
+    ).rejects.toMatchObject({
+      response: expect.objectContaining({
+        code: 'ACADEMIC_YEAR_MAIL_DISABLED',
+      }),
+    });
+    expect(sendBatch).not.toHaveBeenCalled();
   });
 
   it('registra SENT después de un envío exitoso', async () => {

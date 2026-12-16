@@ -563,7 +563,8 @@ export function CommunicationsInbox() {
 
                           <td className="whitespace-nowrap px-6 py-3.5 text-right">
                             <div className="flex items-center justify-end gap-1.5">
-                              {(communication.status === "FAILED" ||
+                              {!(communication.metadata?.isCustomMessage && communication.metadata?.academicYearId) &&
+                                (communication.status === "FAILED" ||
                                 communication.status === "BOUNCED") && (
                                 <button
                                   type="button"
@@ -636,7 +637,7 @@ export function CommunicationsInbox() {
                         <p className="font-semibold text-red-200">
                           Error reportado en el envío
                         </p>
-                        <button
+                        {!(selected.metadata?.isCustomMessage && selected.metadata?.academicYearId) && <button
                           type="button"
                           onClick={() => {
                             setRetryTarget(selected);
@@ -646,7 +647,7 @@ export function CommunicationsInbox() {
                         >
                           <RefreshCw className="size-3" />
                           Reintentar ahora
-                        </button>
+                        </button>}
                       </div>
                       <p className="mt-2 whitespace-pre-wrap font-mono text-[11px] leading-4 text-red-300">
                         {selected.errorMessage}
