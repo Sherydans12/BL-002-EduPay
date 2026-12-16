@@ -11,6 +11,7 @@ describe('MailService', () => {
     logCommunication: jest.fn().mockResolvedValue({ id: 'comm-1' }),
     updateDelivery: jest.fn().mockResolvedValue({ id: 'comm-1' }),
     getEmailSettings: jest.fn().mockResolvedValue({
+      tenantId: 'colegio-conquistadores',
       senderName: 'Colegio Conquistadores',
       senderEmail: null,
       replyToEmail: null,
@@ -72,7 +73,11 @@ describe('MailService', () => {
     ).resolves.toEqual(['email-1', 'email-2']);
     expect(sendBatch).toHaveBeenCalledWith(
       recipients.map((to) =>
-        expect.objectContaining({ to, subject: 'Aviso de prueba' }),
+        expect.objectContaining({
+          to,
+          subject: 'Aviso de prueba',
+          html: expect.stringContaining('Escudo de Colegio Conquistadores'),
+        }),
       ),
       { idempotencyKey: 'academic-year/test', batchValidation: 'strict' },
     );
@@ -109,6 +114,7 @@ describe('MailService', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         from: '"Colegio Conquistadores" <notificaciones@baselogic.cl>',
+        html: expect.stringContaining('Escudo de Colegio Conquistadores'),
       }),
     );
     expect(communicationsService.logCommunication).toHaveBeenCalledWith(

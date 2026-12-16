@@ -22,9 +22,11 @@ import {
   renderBoletaTemplate,
   renderConsolidatedReminderTemplate,
   renderCustomMessageTemplate,
+  renderInstitutionalEmail,
   renderPaymentConfirmationTemplate,
   renderReminderTemplate,
   type ConsolidatedReminderCharge,
+  type EmailTemplate,
 } from './templates/email-templates';
 
 type PaymentConfirmationPayload = {
@@ -93,7 +95,7 @@ type SendTrackedEmailData = {
   recipientName?: string;
   type: CommunicationType;
   subject: string;
-  html: string;
+  template: EmailTemplate;
   metadata?: Prisma.InputJsonObject;
   attachment?: {
     fileUrl: string;
@@ -141,7 +143,7 @@ export class MailService {
       currency: 'CLP',
       maximumFractionDigits: 0,
     });
-    const html = renderPaymentConfirmationTemplate({
+    const template = renderPaymentConfirmationTemplate({
       recipientName,
       studentName,
       formattedAmount,
@@ -154,7 +156,7 @@ export class MailService {
         recipientName,
         type: CommunicationType.MANUAL_PAYMENT_RECEIPT,
         subject,
-        html,
+        template,
         metadata: {
           ...(paymentGroupId ? { paymentGroupId } : {}),
           ...(studentId ? { studentId } : {}),
@@ -186,7 +188,7 @@ export class MailService {
   }: BoletaNotificationPayload): Promise<void> {
     const numberLabel = boletaNumber ? ` N° ${boletaNumber}` : '';
     const subject = `Su boleta de pago está lista${numberLabel}`;
-    const html = renderBoletaTemplate({
+    const template = renderBoletaTemplate({
       recipientName,
       studentName,
       boletaNumber,
@@ -198,7 +200,7 @@ export class MailService {
         recipientName,
         type: CommunicationType.BOLETA_EMITTED,
         subject,
-        html,
+        template,
         metadata: {
           paymentGroupId,
           ...(studentId ? { studentId } : {}),
@@ -239,7 +241,7 @@ export class MailService {
         }).format(dueDate)
       : null;
     const subject = `Recordatorio de pago: ${conceptName}`;
-    const html = renderReminderTemplate({
+    const template = renderReminderTemplate({
       recipientName,
       studentName,
       conceptName,
@@ -253,7 +255,7 @@ export class MailService {
         recipientName,
         type: CommunicationType.PAYMENT_REMINDER,
         subject,
-        html,
+        template,
         metadata: {
           ...(studentId ? { studentId } : {}),
           studentName,
@@ -299,7 +301,7 @@ export class MailService {
     }));
 
     const subject = `Aviso de cobranza: Estado de cuotas de ${studentName}`;
-    const html = renderConsolidatedReminderTemplate({
+    const template = renderConsolidatedReminderTemplate({
       recipientName,
       studentName,
       courseName,
@@ -314,7 +316,7 @@ export class MailService {
         recipientName,
         type: CommunicationType.PAYMENT_REMINDER,
         subject,
-        html,
+        template,
         metadata: {
           ...(studentId ? { studentId } : {}),
           studentName,
@@ -338,7 +340,7 @@ export class MailService {
     message,
     trackingCommunicationId,
   }: CustomMessagePayload): Promise<void> {
-    const html = renderCustomMessageTemplate({
+    const template = renderCustomMessageTemplate({
       recipientName,
       studentName,
       courseName,
@@ -352,7 +354,7 @@ export class MailService {
         recipientName,
         type: CommunicationType.ACCOUNT_STATEMENT,
         subject,
-        html,
+        template,
         metadata: {
           ...(studentId ? { studentId } : {}),
           ...(studentName ? { studentName } : {}),
@@ -387,9 +389,9 @@ export class MailService {
     }
 
     const from = this.formatSender(settings.senderName, settings.senderEmail);
-    const html = this.withEmailFooter(
+    const html = renderInstitutionalEmail(
       renderCustomMessageTemplate({ subject, message }),
-      settings.emailFooter,
+      settings,
     );
     const payload = recipients.map((to) => ({
       from,
@@ -502,7 +504,7 @@ export class MailService {
       from: this.formatSender(emailConfig.senderName, emailConfig.senderEmail),
       to: recipientEmail,
       subject: data.subject,
-      html: this.withEmailFooter(data.html, emailConfig.emailFooter),
+      html: renderInstitutionalEmail(data.template, emailConfig),
       replyTo: emailConfig.replyToEmail || undefined,
       attachments: attachment ? [attachment] : undefined,
     });
@@ -571,13 +573,6 @@ export class MailService {
 
     const email = value.match(/<([^>]+)>/)?.[1] ?? value.trim();
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null;
-  }
-
-  private withEmailFooter(html: string, emailFooter: string | null): string {
-    const footer = emailFooter?.trim();
-    if (!footer) return html;
-
-    return `${html}<div style="font-family: Arial, sans-serif; max-width: 640px; margin: 24px auto 0; color: #6b7280; font-size: 12px; border-top: 1px solid #e5e7eb; padding-top: 16px;">${footer}</div>`;
   }
 
   private async buildAttachment(attachment: {

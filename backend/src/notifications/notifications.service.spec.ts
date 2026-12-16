@@ -59,7 +59,7 @@ describe('NotificationsService', () => {
 
   it('reintenta FAILED por tenant y actualiza la fila original', async () => {
     prisma.tenant.findMany.mockResolvedValue([
-      { id: 'colegio-a' },
+      { id: 'colegio-conquistadores' },
       { id: 'colegio-b' },
     ]);
     prisma.notificationLog.findMany
@@ -97,12 +97,18 @@ describe('NotificationsService', () => {
       sent: 1,
       failed: 1,
     });
+    expect(sendEmail).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        html: expect.stringContaining('Escudo de Colegio Conquistadores'),
+      }),
+    );
 
     expect(prisma.notificationLog.findMany).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
         where: {
-          tenantId: 'colegio-a',
+          tenantId: 'colegio-conquistadores',
           status: NotificationStatus.FAILED,
           retryCount: { lt: 3 },
           deletedAt: null,
@@ -116,14 +122,14 @@ describe('NotificationsService', () => {
       }),
     );
     expect(prisma.notificationLog.update).toHaveBeenNthCalledWith(1, {
-      where: { id: 10, tenantId: 'colegio-a' },
+      where: { id: 10, tenantId: 'colegio-conquistadores' },
       data: {
         status: NotificationStatus.SENT,
         errorMessage: null,
       },
     });
     expect(prisma.notificationLog.update).toHaveBeenNthCalledWith(2, {
-      where: { id: 11, tenantId: 'colegio-a' },
+      where: { id: 11, tenantId: 'colegio-conquistadores' },
       data: {
         status: NotificationStatus.FAILED,
         retryCount: { increment: 1 },
@@ -133,7 +139,7 @@ describe('NotificationsService', () => {
     expect(loggerWarn).toHaveBeenCalledWith(
       expect.objectContaining({
         event: 'NOTIFICATION_RETRY_FAILED',
-        tenantId: 'colegio-a',
+        tenantId: 'colegio-conquistadores',
         notificationLogId: 11,
         retryCount: 3,
       }),
