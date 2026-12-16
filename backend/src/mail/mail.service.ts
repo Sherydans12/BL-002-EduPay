@@ -1,4 +1,11 @@
-import { forwardRef, Inject, Injectable, Logger } from '@nestjs/common';
+import {
+  BadGatewayException,
+  forwardRef,
+  Inject,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   CommunicationType,
@@ -8,6 +15,7 @@ import {
 } from '@prisma/client';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Resend } from 'resend';
 import { CommunicationsService } from '../communications/communications.service';
 import {
@@ -354,6 +362,63 @@ export class MailService {
       },
       trackingCommunicationId,
     );
+  }
+
+  async sendAcademicYearMessageBatch({
+    recipients,
+    subject,
+    message,
+    idempotencyKey,
+  }: {
+    recipients: string[];
+    subject: string;
+    message: string;
+    idempotencyKey: string;
+  }): Promise<string[]> {
+    const settings = await this.communicationsService.getEmailSettings();
+    if (
+      this.getSimulationReason(settings) ||
+      !this.config.get<string>('RESEND_API_KEY')
+    ) {
+      throw new ServiceUnavailableException({
+        code: 'ACADEMIC_YEAR_MAIL_DISABLED',
+        message: 'El envío de correos está desactivado.',
+      });
+    }
+
+    const from = this.formatSender(settings.senderName, settings.senderEmail);
+    const html = this.withEmailFooter(
+      renderCustomMessageTemplate({ subject, message }),
+      settings.emailFooter,
+    );
+    const payload = recipients.map((to) => ({
+      from,
+      to,
+      subject,
+      html,
+      replyTo: settings.replyToEmail || undefined,
+    }));
+    const options = { idempotencyKey, batchValidation: 'strict' } as const;
+    let result = await this.resend.batch.send(payload, options);
+    if (result.error?.name === 'rate_limit_exceeded') {
+      await delay(1200);
+      result = await this.resend.batch.send(payload, options);
+    }
+    if (result.error || result.data?.data.length !== recipients.length) {
+      this.logger.warn(
+        `El proveedor no confirmó el lote anual (${result.error?.name ?? 'respuesta incompleta'})`,
+      );
+      const quotaExceeded =
+        result.error?.name === 'daily_quota_exceeded' ||
+        result.error?.name === 'monthly_quota_exceeded';
+      throw new BadGatewayException({
+        code: quotaExceeded
+          ? 'ACADEMIC_YEAR_MAIL_QUOTA'
+          : 'ACADEMIC_YEAR_MAIL_UNCONFIRMED',
+        message: 'El proveedor de correo no confirmó el lote.',
+      });
+    }
+    return result.data.data.map(({ id }) => id);
   }
 
   private async sendTrackedEmail(

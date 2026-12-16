@@ -73,6 +73,7 @@ export class ApiRequestError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = "ApiRequestError";
@@ -168,7 +169,7 @@ async function request<T>(
     const msg = Array.isArray(body.message)
       ? body.message.join(". ")
       : body.message || `Error ${res.status}`;
-    throw new ApiRequestError(msg, res.status);
+    throw new ApiRequestError(msg, res.status, typeof body.code === "string" ? body.code : undefined);
   }
 
   const json = await res.json();
@@ -853,6 +854,15 @@ export const notificationsApi = {
 };
 
 // ─── Communications ──────────────────────────────────────────
+export type AcademicYearCommunicationAudience = {
+  label: string;
+  version: string;
+  totalGuardians: number;
+  deliverable: number;
+  withoutEmail: number;
+  sharedEmail: number;
+};
+
 export const communicationsApi = {
   getAll: (filters: SentCommunicationFilters = {}) => {
     const params = new URLSearchParams();
@@ -898,6 +908,19 @@ export const communicationsApi = {
       method: "POST",
       body: JSON.stringify(data),
     }),
+  getAcademicYearAudience: (yearId: number) =>
+    request<AcademicYearCommunicationAudience>(
+      `/v1/communications/custom/academic-year/${yearId}`,
+      { cache: "no-store" },
+    ),
+  sendAcademicYearBatch: (
+    yearId: number,
+    data: { subject: string; message: string; audienceVersion: string; offset: number },
+  ) =>
+    request<{ sent: number; previouslySent: number; nextOffset: number }>(
+      `/v1/communications/custom/academic-year/${yearId}`,
+      { method: "POST", body: JSON.stringify(data) },
+    ),
   retry: (id: string) =>
     request<SentCommunication>(`/v1/communications/${id}/retry`, {
       method: "POST",
