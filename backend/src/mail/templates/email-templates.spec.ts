@@ -1,6 +1,7 @@
 import {
   EMAIL_TEMPLATE_TYPES,
   renderEmailTemplatePreview,
+  renderInstitutionalEmail,
   renderReminderTemplate,
 } from './email-templates';
 
@@ -12,6 +13,11 @@ describe('email templates', () => {
 
       expect(html).toContain('<!doctype html>');
       expect(html).toContain('Antonia González');
+      expect(html).toContain('Equipo de Administración');
+      expect(html).toContain('Colegio Conquistadores');
+      expect(html).toContain(
+        'https://portal.edupay.baselogic.cl/login/colegio-emblema.png',
+      );
     },
   );
 
@@ -23,7 +29,33 @@ describe('email templates', () => {
       formattedAmount: '$45.000',
     });
 
-    expect(html).toContain('&lt;María&gt;');
-    expect(html).toContain('&lt;script&gt;');
+    expect(html.body).toContain('&lt;María&gt;');
+    expect(html.body).toContain('&lt;script&gt;');
+  });
+
+  it('incluye el pie configurado en la firma institucional', () => {
+    const html = renderInstitutionalEmail(
+      { title: 'Recordatorio', body: '<p>Su pago está pendiente.</p>' },
+      {
+        tenantId: 'colegio-conquistadores',
+        emailFooter: '<strong>Horario de atención</strong>',
+      },
+    );
+
+    expect(html).toContain('<strong>Horario de atención</strong>');
+    expect(html.indexOf('Equipo de Administración')).toBeLessThan(
+      html.indexOf('Horario de atención'),
+    );
+  });
+
+  it('mantiene una firma neutra para otros colegios', () => {
+    const html = renderInstitutionalEmail(
+      { title: 'Recordatorio', body: '<p>Su pago está pendiente.</p>' },
+      { tenantId: 'otro-colegio' },
+    );
+
+    expect(html).toContain('Equipo de Administración');
+    expect(html).not.toContain('Colegio Conquistadores');
+    expect(html).not.toContain('colegio-emblema.png');
   });
 });

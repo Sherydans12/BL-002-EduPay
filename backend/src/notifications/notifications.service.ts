@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'node:path';
 import { Resend } from 'resend';
 import { tenantContext } from '../core/tenant/tenant.context';
+import { renderInstitutionalEmail } from '../mail/templates/email-templates';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateNotificationDto } from './dto/create-notification.dto';
 import { FindNotificationsQueryDto } from './dto/find-notifications-query.dto';
@@ -22,7 +23,7 @@ type DispatchEmailData = {
 
 type EmailDeliveryData = Pick<
   DispatchEmailData,
-  'recipientEmail' | 'subject' | 'html' | 'attachments'
+  'tenantId' | 'recipientEmail' | 'subject' | 'html' | 'attachments'
 >;
 
 @Injectable()
@@ -126,6 +127,7 @@ export class NotificationsService {
 
             try {
               await this.sendViaProvider({
+                tenantId: tenant.id,
                 recipientEmail: notification.recipientEmail,
                 subject: notification.subject,
                 html: notification.body,
@@ -191,7 +193,13 @@ export class NotificationsService {
       from: 'pagos@colegio.edu.cl',
       to: recipientEmail,
       subject: data.subject,
-      html: data.html,
+      html: renderInstitutionalEmail(
+        { title: data.subject, body: data.html },
+        {
+          tenantId:
+            data.tenantId ?? tenantContext.getStore()?.tenantId ?? undefined,
+        },
+      ),
       attachments: data.attachments?.map((attachment) => ({
         filename: attachment.filename,
         content: fs.readFileSync(attachment.path),
