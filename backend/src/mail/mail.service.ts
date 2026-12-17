@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   forwardRef,
   Inject,
   Injectable,
@@ -413,14 +414,65 @@ export class MailService {
       const quotaExceeded =
         result.error?.name === 'daily_quota_exceeded' ||
         result.error?.name === 'monthly_quota_exceeded';
+      const httpStatus = result.error?.statusCode ?? 0;
+      const rejected =
+        httpStatus >= 400 &&
+        httpStatus < 500 &&
+        httpStatus !== 408 &&
+        httpStatus !== 409;
       throw new BadGatewayException({
         code: quotaExceeded
           ? 'ACADEMIC_YEAR_MAIL_QUOTA'
-          : 'ACADEMIC_YEAR_MAIL_UNCONFIRMED',
+          : rejected
+            ? 'ACADEMIC_YEAR_MAIL_REJECTED'
+            : 'ACADEMIC_YEAR_MAIL_UNCONFIRMED',
         message: 'El proveedor de correo no confirmó el lote.',
       });
     }
     return result.data.data.map(({ id }) => id);
+  }
+
+  async getRecentDeliveryStatuses(emailIds: ReadonlySet<string>) {
+    const byStatus: Partial<Record<DeliveryStatus, string[]>> = {};
+    const remaining = new Set(emailIds);
+    let after: string | undefined;
+    for (let page = 0; page < 4 && remaining.size; page++) {
+      if (page > 0) await delay(700);
+      const result = await this.resend.emails.list({ limit: 100, after });
+      if (result.error || !result.data) {
+        throw new BadRequestException(
+          'No fue posible consultar las entregas en Resend. Revisa el acceso del proveedor e inténtalo nuevamente.',
+        );
+      }
+      for (const email of result.data.data) {
+        if (!remaining.delete(email.id)) continue;
+        const status = this.finalDeliveryStatus(email.last_event);
+        if (status) (byStatus[status] ??= []).push(email.id);
+      }
+      if (!result.data.has_more) break;
+      after = result.data.data.at(-1)?.id;
+      if (!after) break;
+    }
+    return { byStatus, checked: emailIds.size - remaining.size };
+  }
+
+  private finalDeliveryStatus(event: string): DeliveryStatus | undefined {
+    switch (event) {
+      case 'delivered':
+      case 'opened':
+      case 'clicked':
+        return DeliveryStatus.DELIVERED;
+      case 'bounced':
+        return DeliveryStatus.BOUNCED;
+      case 'complained':
+        return DeliveryStatus.COMPLAINED;
+      case 'failed':
+      case 'suppressed':
+      case 'canceled':
+        return DeliveryStatus.FAILED;
+      default:
+        return undefined;
+    }
   }
 
   private async sendTrackedEmail(

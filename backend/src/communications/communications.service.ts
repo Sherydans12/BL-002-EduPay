@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   forwardRef,
+  HttpException,
   Inject,
   Injectable,
   NotFoundException,
@@ -22,7 +23,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FindSentCommunicationsQueryDto } from './dto/find-sent-communications-query.dto';
 import { LogCommunicationDto } from './dto/log-communication.dto';
 import { SendCustomCommunicationDto } from './dto/send-custom-communication.dto';
-import { SendAcademicYearCommunicationDto } from './dto/send-academic-year-communication.dto';
+import {
+  AcademicYearCommunicationProgressDto,
+  SendAcademicYearCommunicationDto,
+} from './dto/send-academic-year-communication.dto';
 import { UpdateTenantEmailConfigDto } from './dto/update-tenant-email-config.dto';
 
 type SentCommunicationFilters = Pick<
@@ -31,6 +35,13 @@ type SentCommunicationFilters = Pick<
 >;
 
 const academicYearBatchSize = 100;
+const annualBlockMessages = {
+  ACADEMIC_YEAR_MAIL_QUOTA: 'Resend rechazó el envío por cuota agotada.',
+  ACADEMIC_YEAR_MAIL_DISABLED:
+    'El envío está desactivado en la configuración de correo.',
+  ACADEMIC_YEAR_MAIL_REJECTED: 'Resend rechazó este intento de envío.',
+} as const;
+type AnnualBlockCode = keyof typeof annualBlockMessages;
 
 function hashCommunicationParts(parts: unknown): string {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
@@ -155,11 +166,16 @@ export class CommunicationsService {
       bouncedCount,
       failedCount,
       sentViaResendCount,
+      acceptedByProvider,
       overdueCharges,
     ] = await Promise.all([
       this.prisma.sentCommunication.count({ where: { tenantId } }),
       this.prisma.sentCommunication.count({
-        where: { tenantId, status: DeliveryStatus.DELIVERED },
+        where: {
+          tenantId,
+          status: DeliveryStatus.DELIVERED,
+          resendEmailId: { not: null },
+        },
       }),
       this.prisma.sentCommunication.count({
         where: { tenantId, status: DeliveryStatus.BOUNCED },
@@ -172,6 +188,9 @@ export class CommunicationsService {
       }),
       this.prisma.sentCommunication.count({
         where: { tenantId, status: DeliveryStatus.SENT },
+      }),
+      this.prisma.sentCommunication.count({
+        where: { tenantId, resendEmailId: { not: null } },
       }),
       this.prisma.charge.findMany({
         where: {
@@ -209,7 +228,9 @@ export class CommunicationsService {
     ).size;
 
     const deliveryRate =
-      totalSent > 0 ? Math.round((deliveredCount / totalSent) * 100) : 100;
+      acceptedByProvider > 0
+        ? Math.round((deliveredCount / acceptedByProvider) * 100)
+        : 0;
 
     return {
       totalSent,
@@ -259,9 +280,9 @@ export class CommunicationsService {
     return preview;
   }
 
-  async sendAcademicYearBatch(
+  private async prepareAcademicYearDelivery(
     yearId: number,
-    dto: SendAcademicYearCommunicationDto,
+    dto: AcademicYearCommunicationProgressDto,
   ) {
     const tenantId = this.getCurrentTenantId();
     const subject = dto.subject.trim();
@@ -277,33 +298,103 @@ export class CommunicationsService {
         'La lista de apoderados cambió. Revisa los destinatarios nuevamente.',
       );
     }
+    const deliveries = recipients.map((email) => ({
+      email,
+      id: academicYearDeliveryId([tenantId, yearId, subject, message, email]),
+    }));
+    return { tenantId, subject, message, preview, deliveries };
+  }
+
+  async getAcademicYearProgress(
+    yearId: number,
+    dto: AcademicYearCommunicationProgressDto,
+  ) {
+    const { tenantId, deliveries } = await this.prepareAcademicYearDelivery(
+      yearId,
+      dto,
+    );
+    const confirmed = await this.prisma.sentCommunication.count({
+      where: {
+        tenantId,
+        id: { in: deliveries.map(({ id }) => id) },
+        resendEmailId: { not: null },
+      },
+    });
+    return { confirmed, total: deliveries.length };
+  }
+
+  async sendAcademicYearBatch(
+    yearId: number,
+    dto: SendAcademicYearCommunicationDto,
+  ) {
+    const { tenantId, subject, message, preview, deliveries } =
+      await this.prepareAcademicYearDelivery(yearId, dto);
     if (
-      dto.offset >= recipients.length ||
+      dto.offset >= deliveries.length ||
       dto.offset % academicYearBatchSize !== 0
     ) {
       throw new BadRequestException('No hay destinatarios en este lote');
     }
 
-    const batch = recipients
-      .slice(dto.offset, dto.offset + academicYearBatchSize)
-      .map((email) => ({
-        email,
-        id: academicYearDeliveryId([tenantId, yearId, subject, message, email]),
-      }));
+    const batch = deliveries.slice(
+      dto.offset,
+      dto.offset + academicYearBatchSize,
+    );
     const registered = await this.prisma.sentCommunication.findMany({
-      where: { tenantId, id: { in: batch.map(({ id }) => id) } },
+      where: {
+        tenantId,
+        id: { in: batch.map(({ id }) => id) },
+        resendEmailId: { not: null },
+      },
       select: { id: true },
     });
     const registeredIds = new Set(registered.map(({ id }) => id));
     const pending = batch.filter(({ id }) => !registeredIds.has(id));
 
     if (pending.length) {
-      const ids = await this.mailService.sendAcademicYearMessageBatch({
-        recipients: pending.map(({ email }) => email),
-        subject,
-        message,
-        idempotencyKey: `academic-year/${hashCommunicationParts(pending.map(({ id }) => id))}`,
-      });
+      const metadata = {
+        isCustomMessage: true,
+        academicYearId: yearId,
+        academicYear: preview.label,
+        totalRecipients: preview.deliverable,
+      };
+      let ids: string[];
+      try {
+        ids = await this.mailService.sendAcademicYearMessageBatch({
+          recipients: pending.map(({ email }) => email),
+          subject,
+          message,
+          idempotencyKey: `academic-year/${hashCommunicationParts(pending.map(({ id }) => id))}`,
+        });
+      } catch (error) {
+        const response =
+          error instanceof HttpException ? error.getResponse() : null;
+        const code =
+          response && typeof response === 'object' && 'code' in response
+            ? response.code
+            : null;
+        if (
+          code !== 'ACADEMIC_YEAR_MAIL_QUOTA' &&
+          code !== 'ACADEMIC_YEAR_MAIL_DISABLED' &&
+          code !== 'ACADEMIC_YEAR_MAIL_REJECTED'
+        )
+          throw error;
+        await this.recordBlockedBatch(
+          tenantId,
+          subject,
+          pending,
+          metadata,
+          code,
+        );
+        // Older clients expect an HTTP error to stop iterating batches.
+        if (!dto.reportBlocked) throw error;
+        return {
+          sent: 0,
+          previouslySent: registered.length,
+          nextOffset: dto.offset,
+          blocked: { code, count: pending.length },
+        };
+      }
       await this.prisma.sentCommunication.createMany({
         data: pending.map(({ id, email }, index) => ({
           id,
@@ -313,11 +404,7 @@ export class CommunicationsService {
           subject,
           status: DeliveryStatus.SENT,
           resendEmailId: ids[index],
-          metadata: {
-            isCustomMessage: true,
-            academicYearId: yearId,
-            academicYear: preview.label,
-          },
+          metadata,
         })),
         skipDuplicates: true,
       });
@@ -327,6 +414,67 @@ export class CommunicationsService {
       sent: pending.length,
       previouslySent: registered.length,
       nextOffset: dto.offset + batch.length,
+    };
+  }
+
+  private async recordBlockedBatch(
+    tenantId: string,
+    subject: string,
+    pending: Array<{ id: string; email: string }>,
+    metadata: Prisma.InputJsonObject,
+    code: AnnualBlockCode,
+  ) {
+    await this.prisma.sentCommunication.createMany({
+      data: pending.map(({ id, email }) => ({
+        id: academicYearDeliveryId(['blocked', id, code]),
+        tenantId,
+        recipientEmail: email,
+        type: CommunicationType.ACCOUNT_STATEMENT,
+        subject,
+        status: DeliveryStatus.FAILED,
+        errorMessage: annualBlockMessages[code],
+        metadata: { ...metadata, annualBlockCode: code },
+      })),
+      skipDuplicates: true,
+    });
+  }
+
+  async syncDeliveryStatuses() {
+    const tenantId = this.getCurrentTenantId();
+    const pending = await this.prisma.sentCommunication.findMany({
+      where: {
+        tenantId,
+        status: DeliveryStatus.SENT,
+        resendEmailId: { not: null },
+      },
+      select: { resendEmailId: true },
+      orderBy: { createdAt: 'desc' },
+      take: 400,
+    });
+    const emailIds = new Set(
+      pending.flatMap(({ resendEmailId }) => resendEmailId ?? []),
+    );
+    const delivery = await this.mailService.getRecentDeliveryStatuses(emailIds);
+    const counts = await this.prisma.$transaction(
+      Object.entries(delivery.byStatus).map(([status, ids]) =>
+        this.prisma.sentCommunication.updateMany({
+          where: {
+            tenantId,
+            status: DeliveryStatus.SENT,
+            resendEmailId: { in: ids },
+          },
+          data: {
+            status: status as DeliveryStatus,
+            ...(status === DeliveryStatus.BOUNCED
+              ? { errorMessage: 'Resend informó que el correo rebotó.' }
+              : {}),
+          },
+        }),
+      ),
+    );
+    return {
+      checked: delivery.checked,
+      updated: counts.reduce((sum, { count }) => sum + count, 0),
     };
   }
 

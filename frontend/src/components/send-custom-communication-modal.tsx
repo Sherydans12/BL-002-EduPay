@@ -32,6 +32,7 @@ interface SendCustomCommunicationModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSent?: () => void;
+  onViewHistory?: (subject: string) => void;
 }
 
 function emailCount(count: number) {
@@ -43,6 +44,8 @@ const annualSendErrors: Readonly<Record<string, string>> = {
     "El envío de correos está desactivado. Revisa la configuración de Comunicaciones.",
   ACADEMIC_YEAR_MAIL_QUOTA:
     "El proveedor alcanzó su cuota de correos. Puedes continuar este envío cuando vuelva a tener capacidad.",
+  ACADEMIC_YEAR_MAIL_REJECTED:
+    "Resend rechazó este lote. Revisa la configuración y el estado del proveedor antes de reintentar.",
   ACADEMIC_YEAR_MAIL_UNCONFIRMED:
     "El proveedor todavía no confirmó el último lote. Puedes reintentar desde aquí.",
 };
@@ -51,6 +54,7 @@ export function SendCustomCommunicationModal({
   open,
   onOpenChange,
   onSent,
+  onViewHistory,
 }: SendCustomCommunicationModalProps) {
   const [courses, setCourses] = useState<Course[]>([]);
   // Individual mode searches the server; course mode loads that course
@@ -78,6 +82,7 @@ export function SendCustomCommunicationModal({
   const [reviewing, setReviewing] = useState(false);
   const [batchStarted, setBatchStarted] = useState(false);
   const [batchError, setBatchError] = useState("");
+  const [confirmedCount, setConfirmedCount] = useState<number>();
   const [batchProgress, setBatchProgress] = useState({
     offset: 0,
     sent: 0,
@@ -162,6 +167,7 @@ export function SendCustomCommunicationModal({
     setReviewing(false);
     setBatchStarted(false);
     setBatchError("");
+    setConfirmedCount(undefined);
     setBatchProgress({ offset: 0, sent: 0, previous: 0 });
   }
 
@@ -228,6 +234,7 @@ export function SendCustomCommunicationModal({
       } else if (targetType === "year" && audience) {
         setBatchStarted(true);
         setBatchError("");
+        setConfirmedCount(undefined);
         let progress = batchProgress;
         while (progress.offset < audience.deliverable) {
           const batch = await communicationsApi.sendAcademicYearBatch(
@@ -239,6 +246,14 @@ export function SendCustomCommunicationModal({
               offset: progress.offset,
             },
           );
+          if (batch.blocked) {
+            setConfirmedCount(progress.offset + batch.previouslySent);
+            setBatchError(
+              `Pendientes en el último lote · ${emailCount(batch.blocked.count)}. ${annualSendErrors[batch.blocked.code] ?? "El proveedor detuvo el envío."}`,
+            );
+            onSent?.();
+            return;
+          }
           progress = {
             offset: batch.nextOffset,
             sent: progress.sent + batch.sent,
@@ -312,9 +327,29 @@ export function SendCustomCommunicationModal({
           : "Error al enviar la comunicación";
       if (targetType === "year") {
         const code = error instanceof ApiRequestError ? error.code : undefined;
-        setBatchError((code && annualSendErrors[code]) || explanation);
         if (error instanceof ApiRequestError && error.status === 409) {
           setAudience(null);
+          setBatchError(explanation);
+        } else {
+          setBatchError(
+            (code && annualSendErrors[code]) ||
+              "Se interrumpió la confirmación del envío. Puedes consultar el historial y reintentar este mismo comunicado.",
+          );
+          if (audience) {
+            try {
+              const result = await communicationsApi.getAcademicYearProgress(
+                Number(yearId),
+                {
+                  subject: subject.trim(),
+                  message: message.trim(),
+                  audienceVersion: audience.version,
+                },
+              );
+              setConfirmedCount(result.confirmed);
+            } catch {
+              // Keep the last confirmed progress when the API is unavailable.
+            }
+          }
         }
         onSent?.();
       } else {
@@ -664,16 +699,31 @@ export function SendCustomCommunicationModal({
             role="status"
             className="text-sm text-[var(--color-text-secondary)]"
           >
-            Progreso del envío · {batchProgress.offset} de{" "}
+            Aceptados por Resend · {confirmedCount ?? batchProgress.offset} de{" "}
             {audience.deliverable}.
             {sending &&
               " Mantén esta ventana abierta mientras se completa el envío."}
           </p>
         )}
         {batchError && (
-          <p role="alert" className="text-sm text-rose-300">
-            {batchError}
-          </p>
+          <div className="space-y-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+            <p role="alert" className="text-amber-100">
+              {batchError}
+            </p>
+            {onViewHistory && (
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => {
+                  closeComposer();
+                  onViewHistory(subject.trim());
+                }}
+                className="font-semibold text-white underline underline-offset-2 disabled:opacity-50"
+              >
+                Ver historial de este comunicado
+              </button>
+            )}
+          </div>
         )}
 
         <DialogFooter className="mt-4 gap-2">
