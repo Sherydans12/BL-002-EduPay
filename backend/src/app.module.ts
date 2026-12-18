@@ -35,6 +35,7 @@ import { HealthModule } from './health/health.module';
 import { AcademicoIntegrationModule } from './integrations/academico/academico-integration.module';
 import { AcademicFinancialProjectionModule } from './integrations/academic-financial-projection/academic-financial-projection.module';
 import { AcademicAuthorityModule } from './academic-authority/academic-authority.module';
+import { ExecutiveModule } from './integrations/executive/executive.module';
 
 @Module({
   controllers: [AppController],
@@ -65,6 +66,7 @@ import { AcademicAuthorityModule } from './academic-authority/academic-authority
     AcademicoIntegrationModule,
     AcademicFinancialProjectionModule,
     AcademicAuthorityModule,
+    ExecutiveModule,
   ],
   providers: [
     {
