@@ -45,6 +45,50 @@ describe('TenantMiddleware', () => {
     expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
   });
 
+  it('deja el namespace ejecutivo sin tenant y SIN privilegios (ADR-0031)', async () => {
+    const request = {
+      path: '/api/integrations/executive/v1/dashboard',
+      header: jest.fn(() => 'colegio-ajeno'),
+    } as unknown as Request;
+    const seen: unknown[] = [];
+    const next = jest.fn(() => {
+      seen.push({ ...tenantContext.getStore() });
+    }) as NextFunction;
+
+    await new TenantMiddleware(config, prisma as unknown as PrismaService).use(
+      request,
+      response,
+      next,
+    );
+
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(seen).toEqual([{ tenantId: null, isSuperAdmin: false }]);
+    // No lee x-tenant-id ni consulta tenants: el guard fija el tenant.
+    expect(request.header).not.toHaveBeenCalled();
+    expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('el namespace ejecutivo nunca hereda isSuperAdmin de un token', async () => {
+    const token = new JwtService({ secret }).sign({ role: 'SUPER_ADMIN' });
+    const request = {
+      path: '/api/integrations/executive/v1/guardians/lookup',
+      header: jest.fn((name: string) =>
+        name === 'authorization' ? `Bearer ${token}` : undefined,
+      ),
+    } as unknown as Request;
+    const next = jest.fn(() => {
+      expect(tenantContext.getStore()?.isSuperAdmin).toBe(false);
+    }) as NextFunction;
+
+    await new TenantMiddleware(config, prisma as unknown as PrismaService).use(
+      request,
+      response,
+      next,
+    );
+
+    expect(next).toHaveBeenCalledTimes(1);
+  });
+
   it('crea contexto desde un JWT de usuario tenant', async () => {
     const token = new JwtService({ secret }).sign({
       tenantId: 'colegio-pruebas',
