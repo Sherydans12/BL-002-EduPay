@@ -476,3 +476,34 @@ Todas las decisiones de alcance de `ADR-0031` quedaron cerradas y aceptadas el *
 - RUT de apoderado solo enmascarado en el MVP (sin revelación ni tabla de auditoría); se incluye `POST /api/integrations/executive/v1/guardians/lookup` con body `{ rut }`, respuesta enmascarada y log estructurado sin RUT.
 - Morosidad canónica: `"dueDate"::date < (now() AT TIME ZONE 'America/Santiago')::date` y saldo `> 0`, sin aplicar `AT TIME ZONE` sobre `"dueDate"`, con pruebas de borde obligatorias (18-dic 22:00 CL vs 19-dic 00:05 CL).
 - Índices compuestos movidos a **Diferido** (MVP de BL-002 sin cambios de esquema; reevaluar con `EXPLAIN ANALYZE` sobre volumen sintético ≥ 10x).
+
+## Implementación (Corte 4)
+
+Implementada en la rama local `codex/panel-direccion-bl` (base `109ef303`), sin `push` ni despliegue. El código vive en `backend/src/integrations/executive/`; no hay cambios en `schema.prisma`, migraciones, `frontend/`, CORS ni en los controladores administrativos. La integración con el resto de BL-002 se limita a registrar `ExecutiveModule` en `AppModule` y a la rama del `TenantMiddleware` descrita en el guardarraíl 3 (`tenantId: null`, `isSuperAdmin: false`; el guard fija el tenant antes de cualquier consulta).
+
+### Decisiones de implementación y desviaciones respecto del texto del ADR
+
+1. **Reloj inyectable.** La fórmula canónica se conserva (`"dueDate"::date < (<instante> AT TIME ZONE 'America/Santiago')::date`, saldo `> 0`, sin `AT TIME ZONE` sobre `"dueDate"`), pero `now()` se reemplaza por el parámetro `${asOf}::timestamptz` que entrega `ExecutiveClock`. En producción el reloj devuelve `new Date()`; así dashboard y morosos comparten un único instante por solicitud y las pruebas fijan la hora.
+2. **`jose` 5.10.0 exacta** (misma versión que Académico; build dual CJS compatible con el backend CommonJS). No se usó la serie 6.
+3. **Configuración perezosa y fail-closed.** Sin `IDENTITY_JWKS_URI` o `IDENTITY_ISSUER` el namespace responde `503 EXECUTIVE_NOT_CONFIGURED` en lugar de impedir el arranque de BL-002 (la contadora no debe caer por esta integración). En producción el JWKS debe ser HTTPS; `IDENTITY_JWT_ALGORITHMS` rechaza `HS*` y `none`; `IDENTITY_CLOCK_SKEW_SECONDS` admite 0–30 (por defecto 5).
+4. **Claims estructuralmente inválidos → 401** (`EXECUTIVE_INVALID_TOKEN`); rol no permitido, tenant sin mapping/inactivo y `x-tenant-id` contradictorio → 403. Un `x-tenant-id` presente pero vacío también es 403.
+5. **Lookup.** El registro estructurado contiene solo `event`, `requestId`, `actorSub` y `resultCount`. Límite adicional de 30 solicitudes/minuto por (tenant, actor), en memoria y sin variable de entorno nueva; máximo 5 resultados.
+6. **Listado de apoderados** restringido a apoderados con al menos una matrícula `ACTIVE` en el año consultado; el detalle y el lookup muestran todos sus hijos no eliminados, con curso y deuda del año cuando se indica.
+7. **`revenueByMonth`** cubre 12 meses desde el mes de inicio del año académico; un pago fuera de esa ventana (p. ej. matrícula previa al inicio) cuenta en `collectedRevenue` pero no en el gráfico. Los totales mensuales usan `"paymentDate"::date` sin desplazar zona horaria (la columna guarda el día civil a las 00:00 UTC).
+8. **Matrícula.** El desglose usa `isEnrollmentFee` (no clasificación por nombre); `enrollmentFeePending = emitido − pagado` incluye lo vencido, mientras que `pending` del desglose es lo pendiente no vencido. Los conteos de proyección excluyen `TOMBSTONE` y exigen `enrollmentStatus = 'ACTIVE'`.
+9. **Sin `Cache-Control`** salvo en el lookup (`private, no-store`).
+10. El regex del middleware se usó tal como figura en el ADR (sin anclar).
+11. **Estado de `tsc`:** `tsc --noEmit -p tsconfig.json` reporta 5 errores preexistentes en `src/portal/portal.service.spec.ts` (propiedades `enrollment2027`/`historicalEnrollment2027`); no se modificó ese archivo. `tsc -p tsconfig.build.json` y `nest build` pasan.
+
+### Medición para los índices diferidos
+
+Con `backend/scripts/executive-explain.ts` (ver `docs/TESTING.md`) sobre PostgreSQL 18.6, un colegio sintético de 2.500 alumnos, 60 cursos, 1.750 apoderados, 27.500 cargos y 25.500 pagos, instante de consulta 19-dic-2026 00:05 Chile:
+
+| Endpoint | Consultas SQL | Tiempo de ejecución por consulta (EXPLAIN ANALYZE) | Latencia del servicio, mediana de 7 (sin HTTP) |
+|---|---|---|---|
+| `dashboard` | 9 (en paralelo) | 0,02 · 0,04 · 3,4 · 10,4 · 34,5 · 41,9 · 58,0 · 66,2 · 78,4 ms | 63 ms (primera corrida) · 154 ms (segunda, con ruido del equipo) |
+| `delinquents` (`overdueAmount`, 50, `includeTotal`) | 2 | 34,7 · 40,7 ms | 38 ms · 67 ms |
+| `delinquents` (`oldestDueDate`, 100) | 1 | 30,3 ms | 29 ms · 30 ms |
+| `enrollment-summary` | 3 | 0,03 · 21,7 · 22,5 ms | 24 ms · 155 ms |
+
+Los planes leen `charges`, `payments`, `students` y `enrollments` con `Seq Scan` (solo `guardians` entra por su clave primaria) porque la base contiene un único tenant: todas las filas pertenecen al colegio consultado y un índice `(tenantId, …)` no sería elegido ni aportaría. Con este volumen ninguna consulta supera ~80 ms de ejecución; **la evidencia no justifica una migración de índices hoy**. Lo que sigue sin medirse es el comportamiento con varios tenants grandes en la misma tabla (donde sí cambiaría el plan) y el lookup por `rut_normalized`, trivial con 1.750 apoderados; ambos deben entrar en la reevaluación de índices antes de incorporar más colegios.
