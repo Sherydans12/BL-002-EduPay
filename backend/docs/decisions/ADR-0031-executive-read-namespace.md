@@ -14,7 +14,7 @@ En la base verificada (`50f426061bb0168cfbadf70d86eeda6edc99a131`), BL-002 tiene
 2. `TenantMiddleware` (`backend/src/core/tenant/tenant.middleware.ts:31-38`) excluye hoy `/integrations/(academico|academic-financial-projection)` ejecutando `tenantContext.run({ tenantId: null, isSuperAdmin: true }, () => next())` (L36).
 3. `PrismaService` (`backend/src/prisma/prisma.service.ts:130`) aplica la extensión `global-tenant-isolation` sobre `TENANT_MODELS` (L7), pero solo inyecta `tenantId` cuando `context?.tenantId` existe (fail-open si es `null`) y **no** intercepta `$queryRaw`.
 4. `TransformInterceptor` (`backend/src/main.ts:33`, `backend/src/common/interceptors/transform.interceptor.ts:50-68`) envuelve las respuestas JSON en `{ data }` (o conserva `{ data, meta }`) salvo que el handler lleve `@SkipTransform()` (`SKIP_TRANSFORM_KEY`, `backend/src/common/interceptors/transform.interceptor.ts:10`).
-5. `app.useStaticAssets(uploadDir, { prefix: '/api/uploads' })` (`backend/src/main.ts:68`) sirve los PDFs de boletas como archivos estáticos sin guard de autenticación ni tenant.
+5. Las boletas PDF ya se descargan con autenticación y control de colegio (`GET /api/payments/:id/boleta` y `GET /api/payments/groups/:id/boleta`, PR #25), y no se exponen en el namespace ejecutivo durante el MVP.
 6. Los reportes actuales (`analytics.service.ts`, `reports.service.ts`, `courses.service.ts`, `payments.service.ts`) agregan cargos y pagos en memoria y aplican **tres criterios distintos** de morosidad.
 7. `backend/prisma/schema.prisma` no contiene tabla `AuditLog` de aplicación; al entregar el RUT del apoderado únicamente enmascarado en el MVP (sin revelación), **no** se requiere crear ninguna tabla nueva en BL-002.
 
@@ -99,7 +99,7 @@ Se revisaron todas las escrituras sobre la tabla `charges` y referencias a `dueD
 ### 3. Privacidad (RUN/IPE), boletas PDF y exportaciones en el MVP
 
 - **Sin exportaciones** (XLSX/CSV) en el MVP.
-- **Sin enlaces a boletas PDF:** ningún endpoint ejecutivo devuelve `boletaFileUrl` (solo `boletaNumber` y `isBoletaPending`). Esto evita exponer `/api/uploads/...` (`backend/src/main.ts:68`), que hoy se sirve sin autenticación ni tenant.
+- **Sin enlaces a boletas PDF:** ningún endpoint ejecutivo devuelve `boletaFileUrl` (solo `boletaNumber` y `isBoletaPending`). Las boletas PDF ya se descargan en BL-002 con autenticación y control de colegio (PR #25) y quedan fuera del alcance del Panel de Dirección en el MVP.
 - **RUT del apoderado solo enmascarado en BL-002 (decisión aprobada):**
   - BL-002 **no** revela el RUT completo del apoderado en el MVP (no existe endpoint de revelación ni tabla de auditoría en BL-002).
   - En todos los endpoints que retornan datos de apoderado (`financial-summary`, `guardians`, `guardians/:id` y `guardians/lookup`), se entrega únicamente `rutMasked: string | null` (p. ej. `**.***.123-K`, conservando solo los últimos dígitos y dígito verificador; `null` si el apoderado no tiene RUT registrado). Nunca se entrega `rut` ni `payerRut` en texto plano.
