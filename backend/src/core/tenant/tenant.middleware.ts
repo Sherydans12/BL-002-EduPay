@@ -37,6 +37,14 @@ export class TenantMiddleware implements NestMiddleware {
       return;
     }
 
+    // Namespace ejecutivo de solo lectura (ADR-0031): el contexto nace SIN
+    // tenant y SIN privilegios. IdentityJwksReadGuard fija el tenant antes de
+    // cualquier consulta; nunca usar isSuperAdmin: true en esta rama.
+    if (/\/integrations\/executive(?:\/|$)/.test(request.path)) {
+      tenantContext.run({ tenantId: null, isSuperAdmin: false }, () => next());
+      return;
+    }
+
     const headerTenantId = request.header('x-tenant-id')?.trim();
     const payload = this.decodePanelToken(request);
     const roleName =

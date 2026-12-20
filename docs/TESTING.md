@@ -72,6 +72,46 @@ Variables por defecto (sobreescribibles):
 
 El archivo `test/global-setup.ts` ejecuta `prisma migrate deploy` antes de los e2e.
 
+### Backend — namespace ejecutivo (ADR-0031)
+
+`test/executive.e2e-spec.ts` valida `/api/integrations/executive/v1/*` con un
+JWKS **generado en la propia prueba** (claves RS256, ES256 y EdDSA efímeras y un
+servidor HTTP local en `127.0.0.1`; nunca claves reales). Los datos son
+sintéticos: dos colegios activos con mapping canónico, uno inactivo y uno sin
+mapping (`test/helpers/executive-fixtures.ts`). El reloj es inyectable
+(`ExecutiveClock`), por lo que los bordes de morosidad no dependen de la hora.
+
+Cubre: roles permitidos y denegados, `aud`/`iss`/`exp`/`nbf`/`alg`, firma ajena,
+sin mapping, tenant inactivo, `x-tenant-id` contradictorio, aislamiento entre
+tenants, rechazo cruzado entre el JWT local de BL-002 y el de Identity, bordes
+de morosidad (18-dic 22:00 vs 19-dic 00:05 en Chile), coherencia dashboard ↔
+morosos, cursores y que el RUT jamás salga sin enmascarar ni quede en logs.
+
+Las pruebas se corrieron contra `postgres:18-alpine` (versión de producción,
+`coolify-inventory.json`); el CI y `docker-compose.yml` usan 15. Para repetirlo
+en local:
+
+```bash
+docker run -d --name bl002-exec-pg18 -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+  -e POSTGRES_DB=edupay_test -p 127.0.0.1:15432:5432 postgres:18-alpine
+cd backend
+DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:15432/edupay_test?schema=public' \
+  npx jest --config ./test/jest-e2e.json --runInBand executive
+```
+
+#### Medición de consultas ejecutivas (índices diferidos)
+
+`backend/scripts/executive-explain.ts` genera un colegio sintético de ~2.500
+alumnos (27.500 cargos, 25.500 pagos), ejecuta `EXPLAIN (ANALYZE, BUFFERS)` sobre
+las consultas de dashboard, morosos y resumen de matrícula y mide la latencia por
+endpoint. Rechaza cualquier host que no sea local y borra sus datos al terminar:
+
+```bash
+cd backend
+DATABASE_URL='postgresql://postgres:postgres@127.0.0.1:15432/edupay_test?schema=public' \
+  npx ts-node --project tsconfig.json scripts/executive-explain.ts --plans
+```
+
 ### Frontend — tests unitarios
 
 ```bash

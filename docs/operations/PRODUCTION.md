@@ -289,6 +289,7 @@ flowchart LR
 |---|---|---|
 | BL FRONT | NEXT_PUBLIC_API_URL, JWT_SECRET | Base propia compilada; JWT_SECRET solo servidor y coherente con BACK |
 | BL BACK | DATABASE_URL, JWT_SECRET, FRONTEND_URL, RUN_MIGRATIONS | Conexión propia; migración automática desactivada en producción |
+| BL BACK (namespace ejecutivo, ADR-0031; aún no desplegado) | IDENTITY_JWKS_URI, IDENTITY_ISSUER; opcionales IDENTITY_EXECUTIVE_AUDIENCE, IDENTITY_JWT_ALGORITHMS, IDENTITY_CLOCK_SKEW_SECONDS, IDENTITY_JWKS_CACHE_MAX_AGE_MS, IDENTITY_JWKS_COOLDOWN_MS, IDENTITY_JWKS_TIMEOUT_MS | Sin las dos obligatorias el namespace responde 503 y BL-002 sigue operando; JWKS por HTTPS en producción |
 | BL integración | EDUPAY_ACADEMICO_INTEGRATION_TOKEN, EDUPAY_ACADEMICO_ALLOWED_TENANTS, EDUPAY_ACADEMICO_CURSOR_SECRET | S2S y tenant; nunca credenciales del navegador |
 | Academic FRONT | NEXT_PUBLIC_API_BASE_URL, NEXT_PUBLIC_IDENTITY_BASE_URL, HOSTNAME, PORT | Solo las bases públicas correctas en el bundle |
 | Academic API | DATABASE_URL, IDENTITY_ISSUER, IDENTITY_AUDIENCE, IDENTITY_JWKS_URI, IDENTITY_INTERNAL_BASE_URL, IDENTITY_INTERNAL_SERVICE_TOKEN, ACADEMIC_TRUSTED_WEB_ORIGINS | Identidad validada, CORS exacto y base privada propia |
