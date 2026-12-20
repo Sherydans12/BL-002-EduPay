@@ -12,6 +12,7 @@ import {
   FileText,
   GraduationCap,
   Info,
+  Loader2,
   Mail,
   MailOpen,
   Plus,
@@ -33,6 +34,7 @@ import {
   type SentCommunication,
 } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
+import { BoletaDownloadButton } from "@/components/boleta-download-button";
 import { ConfirmActionModal } from "@/components/ui/confirm-action-modal";
 import { EmailTypesGuideModal } from "@/components/email-types-guide-modal";
 import { EmailSettingsModal } from "@/components/email-settings-modal";
@@ -787,16 +789,33 @@ export function CommunicationsInbox() {
 
                         {Boolean((selected.metadata as CommunicationMetadata).boletaUrl) && (
                           <div className="col-span-2 mt-1">
-                            <a
-                              href={(selected.metadata as CommunicationMetadata).boletaUrl!}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-medium text-blue-300 hover:bg-blue-500/20"
+                            <BoletaDownloadButton
+                              groupId={
+                                (selected.metadata as CommunicationMetadata)
+                                  .paymentGroupId
+                              }
+                              boletaFileUrl={
+                                (selected.metadata as CommunicationMetadata)
+                                  .boletaUrl!
+                              }
+                              boletaNumber={
+                                (selected.metadata as CommunicationMetadata)
+                                  .boletaNumber
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 font-medium text-blue-300 hover:bg-blue-500/20 disabled:opacity-60 disabled:cursor-wait"
                             >
-                              <FileText className="size-3.5" />
-                              Ver Boleta Tributaria Adjunta
-                              <ExternalLink className="size-3" />
-                            </a>
+                              {({ loading }) => (
+                                <>
+                                  {loading ? (
+                                    <Loader2 className="size-3.5 animate-spin" />
+                                  ) : (
+                                    <FileText className="size-3.5" />
+                                  )}
+                                  Ver Boleta Tributaria Adjunta
+                                  {!loading && <ExternalLink className="size-3" />}
+                                </>
+                              )}
+                            </BoletaDownloadButton>
                           </div>
                         )}
                       </div>

@@ -10,7 +10,8 @@ import {
   useMemo,
   type FormEvent,
 } from "react";
-import { paymentsApi, downloadBlob, resolveUploadUrl } from "@/lib/api";
+import { paymentsApi, downloadBlob } from "@/lib/api";
+import { BoletaDownloadButton } from "@/components/boleta-download-button";
 import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import { personSearchStatusText, searchStudents } from "@/lib/person-search";
 import { usePersonSearch } from "@/lib/use-person-search";
@@ -26,6 +27,7 @@ import {
   Search,
   Download,
   FileText,
+  Loader2,
   Plus,
   FileSpreadsheet,
   AlertTriangle,
@@ -1143,21 +1145,29 @@ export default function PagosMasterPage() {
 
                                   {/* Botón PDF Boleta SII */}
                                   {boletaUrl && (
-                                    <a
-                                      href={resolveUploadUrl(boletaUrl)}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 transition-colors text-xs font-medium border border-slate-700 hover:border-blue-500/30"
+                                    <BoletaDownloadButton
+                                      groupId={group.id}
+                                      boletaFileUrl={boletaUrl}
+                                      boletaNumber={boletaNum}
+                                      stopPropagation
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 transition-colors text-xs font-medium border border-slate-700 hover:border-blue-500/30 disabled:opacity-60 disabled:cursor-wait"
                                       title={
                                         boletaNum
                                           ? `Boleta SII N° ${boletaNum}`
                                           : "Ver PDF de Boleta"
                                       }
                                     >
-                                      <FileText className="w-3.5 h-3.5" />
-                                      <span className="hidden xl:inline text-[11px]">PDF</span>
-                                    </a>
+                                      {({ loading }) => (
+                                        <>
+                                          {loading ? (
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                          ) : (
+                                            <FileText className="w-3.5 h-3.5" />
+                                          )}
+                                          <span className="hidden xl:inline text-[11px]">PDF</span>
+                                        </>
+                                      )}
+                                    </BoletaDownloadButton>
                                   )}
 
                                   {/* Botón Editar Transacción */}

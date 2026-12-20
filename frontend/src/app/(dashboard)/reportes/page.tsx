@@ -7,8 +7,8 @@ import {
   paymentsApi,
   reportsApi,
   downloadBlob,
-  resolveUploadUrl,
 } from "@/lib/api";
+import { BoletaDownloadButton } from "@/components/boleta-download-button";
 import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import { searchStudents } from "@/lib/person-search";
 import { PersonSearchPicker } from "@/components/person-search-picker";
@@ -1175,18 +1175,25 @@ export default function ReportsPage() {
                             </td>
                             <td className="px-6 py-4">
                               {getPaymentBoletaFileUrl(p) ? (
-                                <a
-                                  href={resolveUploadUrl(
-                                    getPaymentBoletaFileUrl(p)!,
-                                  )}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  onClick={(e) => e.stopPropagation()}
-                                  className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline"
+                                <BoletaDownloadButton
+                                  paymentId={p.id}
+                                  groupId={p.paymentGroup?.id ?? p.paymentGroupId}
+                                  boletaFileUrl={getPaymentBoletaFileUrl(p)!}
+                                  boletaNumber={getPaymentBoletaNumber(p)}
+                                  stopPropagation
+                                  className="inline-flex items-center gap-1 text-xs text-[var(--color-primary)] hover:underline disabled:opacity-60 disabled:cursor-wait"
                                 >
-                                  {getPaymentBoletaNumber(p) || "Ver PDF"}
-                                  <ExternalLink className="size-3" />
-                                </a>
+                                  {({ loading }) => (
+                                    <>
+                                      {getPaymentBoletaNumber(p) || "Ver PDF"}
+                                      {loading ? (
+                                        <Loader2 className="size-3 animate-spin" />
+                                      ) : (
+                                        <ExternalLink className="size-3" />
+                                      )}
+                                    </>
+                                  )}
+                                </BoletaDownloadButton>
                               ) : (
                                 <span className="text-xs text-[var(--color-text-muted)]">
                                   —

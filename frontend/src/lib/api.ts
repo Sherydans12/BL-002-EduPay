@@ -3,13 +3,24 @@ import { selectedAcademicYearId } from "@/lib/academic-year-selection";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:3001/api";
 
-/** URL absoluta de un PDF guardado en el backend (boletaFileUrl = `/uploads/…`). */
-export function resolveUploadUrl(boletaFileUrl: string): string {
-  const base = API_URL.replace(/\/$/, "");
-  const path = boletaFileUrl.startsWith("/")
-    ? boletaFileUrl
-    : `/${boletaFileUrl}`;
-  return `${base}${path}`;
+/** Indica si `boletaFileUrl` apunta a una URL externa HTTP(S). */
+export function isExternalBoletaUrl(boletaFileUrl?: string | null): boolean {
+  return Boolean(boletaFileUrl && /^https?:\/\//i.test(boletaFileUrl.trim()));
+}
+
+export interface BlobDownloadResult {
+  blob: Blob;
+  filename: string | null;
+}
+
+function parseContentDispositionFilename(
+  header: string | null,
+): string | null {
+  if (!header) return null;
+  const quoted = /filename="([^"]+)"/i.exec(header);
+  if (quoted?.[1]) return quoted[1].trim();
+  const bare = /filename=([^;\s]+)/i.exec(header);
+  return bare?.[1]?.trim() || null;
 }
 
 // ─── Blob Download Helper ─────────────────────────────────────
@@ -85,7 +96,10 @@ export class ApiRequestError extends Error {
  * Like `request`, but returns a raw Blob for binary responses (e.g. XLSX downloads).
  * Does NOT unwrap the TransformInterceptor envelope — the server sends raw bytes.
  */
-async function requestBlob(path: string, options?: RequestInit): Promise<Blob> {
+async function requestBlobWithMetadata(
+  path: string,
+  options?: RequestInit,
+): Promise<BlobDownloadResult> {
   const headers: Record<string, string> = {};
   const token = getAuthToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
@@ -109,10 +123,23 @@ async function requestBlob(path: string, options?: RequestInit): Promise<Blob> {
     const msg = Array.isArray(body.message)
       ? body.message.join(". ")
       : body.message || `Error ${res.status}`;
-    throw new Error(msg);
+    throw new ApiRequestError(
+      msg,
+      res.status,
+      typeof body.code === "string" ? body.code : undefined,
+    );
   }
 
-  return res.blob();
+  const filename = parseContentDispositionFilename(
+    res.headers?.get?.("content-disposition") ?? null,
+  );
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+async function requestBlob(path: string, options?: RequestInit): Promise<Blob> {
+  const { blob } = await requestBlobWithMetadata(path, options);
+  return blob;
 }
 
 // ─── Request Wrapper ──────────────────────────────────────────
@@ -836,6 +863,14 @@ export const paymentsApi = {
     const query = appendAcademicYear(new URLSearchParams(params), academicYearId);
     return requestBlob(`/payments/export${query}`);
   },
+  downloadBoleta: (paymentId: number) =>
+    requestBlobWithMetadata(`/payments/${paymentId}/boleta`, {
+      cache: "no-store",
+    }),
+  downloadGroupBoleta: (groupId: number) =>
+    requestBlobWithMetadata(`/payments/groups/${groupId}/boleta`, {
+      cache: "no-store",
+    }),
 };
 
 // ─── Notifications ───────────────────────────────────────────
