@@ -216,7 +216,7 @@ BL-002/
 │   │   ├── reports/            ← Reportes con aggregation y groupBy
 │   │   ├── mail/               ← Servicio SMTP (nodemailer)
 │   │   └── common/             ← ExceptionFilter, TransformInterceptor
-│   └── uploads/                ← PDFs de boletas (servido estáticamente)
+│   └── uploads/                ← PDFs de boletas (descarga autenticada por colegio)
 ├── frontend/                   ← Next.js App Router
 │   ├── src/app/
 │   │   ├── login/              ← Página de autenticación
