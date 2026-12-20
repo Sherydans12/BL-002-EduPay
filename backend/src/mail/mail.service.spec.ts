@@ -1,5 +1,8 @@
 import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
+import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { CommunicationType, DeliveryStatus } from '@prisma/client';
 import { Test, TestingModule } from '@nestjs/testing';
 import { CommunicationsService } from '../communications/communications.service';
@@ -275,6 +278,93 @@ describe('MailService', () => {
         errorMessage: 'Resend unavailable',
       }),
     );
+    loggerError.mockRestore();
+  });
+
+  it('adjunta boleta PDF desde disco (UPLOAD_DIR) al enviar correo', async () => {
+    const tempUploadDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'edupay-mail-boleta-'),
+    );
+    const pdfBytes = Buffer.from('%PDF-1.4\nboleta-correo-prueba\n%%EOF\n');
+    await fs.writeFile(
+      path.join(tempUploadDir, '550e8400-e29b-41d4-a716-446655440000.pdf'),
+      pdfBytes,
+    );
+
+    configGet.mockImplementation((key: string, fallback?: string) => {
+      if (key === 'RESEND_API_KEY') return 're_test_key';
+      if (key === 'ENABLE_EMAILS') return true;
+      if (key === 'UPLOAD_DIR') return tempUploadDir;
+      return fallback;
+    });
+
+    try {
+      await service.sendBoletaNotification({
+        to: 'apoderado@example.com',
+        recipientName: 'María Pérez',
+        studentName: 'Ana Pérez',
+        studentId: 1,
+        paymentGroupId: 44,
+        boletaNumber: 'BOL-044',
+        boletaFileUrl: '/uploads/550e8400-e29b-41d4-a716-446655440000.pdf',
+      });
+
+      expect(send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'apoderado@example.com',
+          attachments: [
+            {
+              filename: 'boleta-BOL-044.pdf',
+              content: pdfBytes,
+              contentType: 'application/pdf',
+            },
+          ],
+        }),
+      );
+    } finally {
+      await fs.rm(tempUploadDir, { recursive: true, force: true });
+    }
+  });
+
+  it('conserva el adjunto por URL externa http(s) en Resend', async () => {
+    await service.sendBoletaNotification({
+      to: 'apoderado@example.com',
+      recipientName: 'María Pérez',
+      studentName: 'Ana Pérez',
+      studentId: 1,
+      paymentGroupId: 45,
+      boletaNumber: 'BOL-045',
+      boletaFileUrl: 'https://archivos.ejemplo.cl/boletas/BOL-045.pdf',
+    });
+
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [
+          {
+            filename: 'boleta-BOL-045.pdf',
+            path: 'https://archivos.ejemplo.cl/boletas/BOL-045.pdf',
+            contentType: 'application/pdf',
+          },
+        ],
+      }),
+    );
+  });
+
+  it('rechaza un adjunto local con path traversal antes de leer disco', async () => {
+    const loggerError = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+
+    await expect(
+      service.sendBoletaNotification({
+        to: 'apoderado@example.com',
+        studentName: 'Ana Pérez',
+        paymentGroupId: 46,
+        boletaFileUrl: '/uploads/../../package.json',
+      }),
+    ).rejects.toThrow('Ruta de adjunto inválida');
+
+    expect(send).not.toHaveBeenCalled();
     loggerError.mockRestore();
   });
 });

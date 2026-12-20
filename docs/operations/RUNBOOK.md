@@ -79,6 +79,27 @@ La versión instalada conecta la red compartida al iniciar el servicio; no
 interpretar su ausencia en el Compose generado como prueba suficiente de error.
 Comprobar el contenedor y la conectividad privada antes de cambiarlo.
 
+### Descarga autenticada de boletas (BL BACK y BL FRONT)
+
+- **Cambio de comportamiento:** las boletas PDF almacenadas en `UPLOAD_DIR`
+  (`/edupay-backend-uploads` → `/usr/src/app/uploads`) se descargan con
+  autenticación y control de colegio mediante `GET /api/payments/:id/boleta` y
+  `GET /api/payments/groups/:id/boleta`. El frontend obtiene el PDF con el token
+  de sesión y lo abre como `Blob`; las URLs externas `http(s)` permitidas en
+  `attach-boleta` conservan su comportamiento actual. Los correos continúan
+  adjuntando los archivos locales directamente desde disco. No hay cambios de
+  esquema ni migraciones (`RUN_MIGRATIONS=false`) y `boletaFileUrl` mantiene el
+  formato `/uploads/<uuid>.pdf`.
+- **Orden de despliegue:** promover BL BACK y BL FRONT de forma coordinada en la
+  misma ventana (primero BL BACK, comprobar `/api/v1/health` HTTP 200 y acceso
+  autenticado a una boleta del colegio, y luego BL FRONT). Verificar que la
+  descarga desde Historial de Pagos, Reportes, Ficha Financiera y Comunicaciones
+  abre el PDF correctamente.
+- **Rollback:** no requiere cambios en base de datos ni en el volumen de
+  uploads. Si falla un gate, restaurar BL FRONT y BL BACK en conjunto a sus
+  imágenes anteriores comprobadas (mantener ambos alineados con el mismo modo de
+  descarga) y repetir los healthchecks y pruebas funcionales de ambos recursos.
+
 ## Backups y cambios de esquema
 
 - Timer `edupay-backup.timer`, servicio `edupay-backup.service`, cada seis horas.

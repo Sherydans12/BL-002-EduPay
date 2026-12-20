@@ -1,4 +1,9 @@
+import { StreamableFile } from '@nestjs/common';
+import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { Test, TestingModule } from '@nestjs/testing';
+import type { Response } from 'express';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 
@@ -10,6 +15,8 @@ describe('PaymentsController', () => {
     create: jest.fn(),
     createBatch: jest.fn(),
     attachBoleta: jest.fn(),
+    getPaymentBoletaFile: jest.fn(),
+    getPaymentGroupBoletaFile: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -65,5 +72,74 @@ describe('PaymentsController', () => {
       {},
       '/uploads/boleta.pdf',
     );
+  });
+
+  it('downloadPaymentBoleta configura cabeceras seguras y retorna StreamableFile', async () => {
+    const tempDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'edupay-ctrl-boleta-'),
+    );
+    const pdfPath = path.join(tempDir, 'demo.pdf');
+    await fs.writeFile(pdfPath, '%PDF-1.4\ndemo\n%%EOF\n');
+    const stat = await fs.stat(pdfPath);
+
+    try {
+      paymentsService.getPaymentBoletaFile.mockResolvedValue({
+        filePath: pdfPath,
+        size: stat.size,
+        filename: 'boleta-BOL-001.pdf',
+      });
+      const res = { set: jest.fn() } as unknown as Response;
+
+      const result = await controller.downloadPaymentBoleta(15, res);
+
+      expect(paymentsService.getPaymentBoletaFile).toHaveBeenCalledWith(15);
+      expect(res.set).toHaveBeenCalledWith({
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': 'inline; filename="boleta-BOL-001.pdf"',
+        'Content-Length': String(stat.size),
+        'Cache-Control': 'private, no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      expect(result).toBeInstanceOf(StreamableFile);
+      result.getStream().destroy();
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('downloadGroupBoleta delega al servicio y retorna StreamableFile', async () => {
+    const tempDir = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'edupay-ctrl-group-boleta-'),
+    );
+    const pdfPath = path.join(tempDir, 'demo-group.pdf');
+    await fs.writeFile(pdfPath, '%PDF-1.4\ndemo-group\n%%EOF\n');
+    const stat = await fs.stat(pdfPath);
+
+    try {
+      paymentsService.getPaymentGroupBoletaFile.mockResolvedValue({
+        filePath: pdfPath,
+        size: stat.size,
+        filename: 'boleta-22.pdf',
+      });
+      const res = { set: jest.fn() } as unknown as Response;
+
+      const result = await controller.downloadGroupBoleta(22, res);
+
+      expect(paymentsService.getPaymentGroupBoletaFile).toHaveBeenCalledWith(
+        22,
+      );
+      expect(res.set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          'Content-Type': 'application/pdf',
+          'Content-Disposition': 'inline; filename="boleta-22.pdf"',
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff',
+        }),
+      );
+      expect(result).toBeInstanceOf(StreamableFile);
+      result.getStream().destroy();
+    } finally {
+      await fs.rm(tempDir, { recursive: true, force: true });
+    }
   });
 });

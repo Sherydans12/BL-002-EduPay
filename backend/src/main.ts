@@ -3,7 +3,6 @@ import { NestFactory, Reflector } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import * as path from 'path';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { GlobalExceptionFilter } from './common/filters/http-exception.filter';
 import { TransformInterceptor } from './common/interceptors/transform.interceptor';
@@ -57,15 +56,8 @@ async function bootstrap() {
       'X-EduPay-Service',
       'X-EduPay-Service-Key-Id',
     ],
+    exposedHeaders: ['Content-Disposition'],
   });
-
-  // ─── Archivos estáticos (uploads) ────────────────────────────
-  const uploadDir = path.resolve(
-    process.cwd(),
-    config.get<string>('UPLOAD_DIR') || 'uploads',
-  );
-  // Mismo prefijo que usa el frontend: NEXT_PUBLIC_API_URL + boletaFileUrl (/uploads/…)
-  app.useStaticAssets(uploadDir, { prefix: '/api/uploads' });
 
   // ─── Swagger (solo fuera de producción) ──────────────────────
   if (!isProduction) {

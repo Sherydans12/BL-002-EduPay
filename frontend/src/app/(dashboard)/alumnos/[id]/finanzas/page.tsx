@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   CreditCard,
   FileText,
+  Loader2,
   ReceiptText,
   Wallet,
   Sparkles,
@@ -31,7 +32,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { chargesApi, resolveUploadUrl, studentsApi } from "@/lib/api";
+import { chargesApi, studentsApi } from "@/lib/api";
+import { BoletaDownloadButton } from "@/components/boleta-download-button";
 import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import type {
   AccountStatementPayment,
@@ -831,20 +833,29 @@ export default function StudentFinancialStatementPage() {
 
                               {/* Botón Ver Boleta SII si está adjunta */}
                               {movement.boletaFileUrl && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    window.open(
-                                      resolveUploadUrl(movement.boletaFileUrl!),
-                                      "_blank",
-                                      "noopener,noreferrer",
+                                <BoletaDownloadButton
+                                  paymentId={movement.rawId}
+                                  groupId={
+                                    movement.paymentData.paymentGroup?.id ??
+                                    movement.paymentData.paymentGroupId
+                                  }
+                                  boletaFileUrl={movement.boletaFileUrl}
+                                  boletaNumber={
+                                    movement.paymentData.paymentGroup?.boletaNumber ??
+                                    movement.paymentData.boletaNumber
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 transition-colors text-[11px] disabled:opacity-60 disabled:cursor-wait"
+                                  title="Ver archivo de boleta tributaria"
+                                  ariaLabel="Ver archivo de boleta tributaria"
+                                >
+                                  {({ loading }) =>
+                                    loading ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <FileText className="w-3 h-3" />
                                     )
                                   }
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10 transition-colors text-[11px]"
-                                  title="Ver archivo de boleta tributaria"
-                                >
-                                  <FileText className="w-3 h-3" />
-                                </button>
+                                </BoletaDownloadButton>
                               )}
                             </div>
                           ) : (

@@ -1,4 +1,8 @@
-import { Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { promises as fs } from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
 import { Test, TestingModule } from '@nestjs/testing';
 import { PaymentMethod, PaymentSource } from '@prisma/client';
 import { PaymentsService } from './payments.service';
@@ -41,6 +45,7 @@ describe('PaymentsService', () => {
     charge: { findFirst: jest.fn(), update: jest.fn() },
     payment: {
       findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn(),
       create: jest.fn(),
       findUnique: jest.fn(),
       delete: jest.fn(),
@@ -432,6 +437,137 @@ describe('PaymentsService', () => {
         where: { id: 7 },
         data: { paymentGroupId: 20 },
       });
+    });
+  });
+
+  describe('descarga autenticada de boletas', () => {
+    let tempUploadDir: string;
+    let serviceWithConfig: PaymentsService;
+
+    beforeAll(async () => {
+      tempUploadDir = await fs.mkdtemp(
+        path.join(os.tmpdir(), 'edupay-payments-svc-'),
+      );
+      await fs.writeFile(
+        path.join(tempUploadDir, 'boleta-demo.pdf'),
+        '%PDF-1.4\nboleta-demo\n%%EOF\n',
+      );
+    });
+
+    afterAll(async () => {
+      await fs.rm(tempUploadDir, { recursive: true, force: true });
+    });
+
+    beforeEach(async () => {
+      const module: TestingModule = await Test.createTestingModule({
+        providers: [
+          PaymentsService,
+          { provide: PrismaService, useValue: prisma },
+          { provide: MailService, useValue: mailService },
+          {
+            provide: ConfigService,
+            useValue: {
+              get: (key: string) =>
+                key === 'UPLOAD_DIR' ? tempUploadDir : undefined,
+            },
+          },
+        ],
+      }).compile();
+      serviceWithConfig = module.get(PaymentsService);
+    });
+
+    it('resuelve la boleta para un usuario del colegio dueño del pago', async () => {
+      prisma.payment.findFirst.mockResolvedValue({
+        id: 12,
+        tenantId: 'colegio-a',
+        boletaFileUrl: null,
+        boletaNumber: null,
+        paymentGroup: {
+          id: 50,
+          tenantId: 'colegio-a',
+          boletaFileUrl: '/uploads/boleta-demo.pdf',
+          boletaNumber: 'BOL-050',
+        },
+      });
+
+      const resolved = await tenantContext.run(
+        { tenantId: 'colegio-a', isSuperAdmin: false },
+        () => serviceWithConfig.getPaymentBoletaFile(12),
+      );
+
+      expect(prisma.payment.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            id: 12,
+            tenantId: 'colegio-a',
+            deletedAt: null,
+          }),
+        }),
+      );
+      expect(resolved.filename).toBe('boleta-BOL-050.pdf');
+      expect(resolved.size).toBeGreaterThan(0);
+      expect(path.basename(resolved.filePath)).toBe('boleta-demo.pdf');
+    });
+
+    it('responde 404 cuando el pago pertenece a otro colegio', async () => {
+      prisma.payment.findFirst.mockResolvedValue(null);
+
+      await expect(
+        tenantContext.run({ tenantId: 'colegio-b', isSuperAdmin: false }, () =>
+          serviceWithConfig.getPaymentBoletaFile(12),
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('responde 404 cuando el pago no tiene boleta adjunta', async () => {
+      prisma.payment.findFirst.mockResolvedValue({
+        id: 13,
+        tenantId: 'colegio-a',
+        boletaFileUrl: null,
+        boletaNumber: null,
+        paymentGroup: {
+          id: 51,
+          tenantId: 'colegio-a',
+          boletaFileUrl: null,
+          boletaNumber: null,
+        },
+      });
+
+      await expect(
+        tenantContext.run({ tenantId: 'colegio-a', isSuperAdmin: false }, () =>
+          serviceWithConfig.getPaymentBoletaFile(13),
+        ),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('rechaza path traversal almacenado en boletaFileUrl', async () => {
+      prisma.paymentGroup.findFirst.mockResolvedValue({
+        id: 52,
+        tenantId: 'colegio-a',
+        boletaFileUrl: '/uploads/../../package.json',
+        boletaNumber: 'BOL-052',
+      });
+
+      await expect(
+        tenantContext.run({ tenantId: 'colegio-a', isSuperAdmin: false }, () =>
+          serviceWithConfig.getPaymentGroupBoletaFile(52),
+        ),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('responde 404 cuando la boleta es una URL externa http(s)', async () => {
+      prisma.paymentGroup.findFirst.mockResolvedValue({
+        id: 53,
+        tenantId: 'colegio-a',
+        boletaFileUrl: 'https://archivos.ejemplo.cl/boleta.pdf',
+        boletaNumber: 'BOL-053',
+      });
+
+      await expect(
+        tenantContext.run({ tenantId: 'colegio-a', isSuperAdmin: false }, () =>
+          serviceWithConfig.getPaymentGroupBoletaFile(53),
+        ),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 });

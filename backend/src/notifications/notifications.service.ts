@@ -6,6 +6,7 @@ import * as path from 'node:path';
 import { Resend } from 'resend';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { renderInstitutionalEmail } from '../mail/templates/email-templates';
+import { resolveLocalBoletaPath } from '../payments/boleta-storage.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateNotificationDto } from './dto/create-notification.dto';
 import { FindNotificationsQueryDto } from './dto/find-notifications-query.dto';
@@ -226,10 +227,13 @@ export class NotificationsService {
       return undefined;
     }
 
-    const attachmentPath = path.resolve(
-      process.cwd(),
-      boletaFileUrl.replace(/^\/+/, ''),
+    const attachmentPath = resolveLocalBoletaPath(
+      boletaFileUrl,
+      process.env.UPLOAD_DIR,
     );
+    if (!attachmentPath) {
+      return undefined;
+    }
     const boletaNumber = notification.paymentGroup?.boletaNumber;
 
     return [

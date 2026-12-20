@@ -225,7 +225,16 @@ Cada backend usa exclusivamente su base. El Sync Worker escribe en Académico y
 lee BL-002 por HTTP, nunca conectándose a PostgreSQL BL-002.
 
 Los frontends no tienen acceso a bases. BACK BL-002 conserva el bind
-`/edupay-backend-uploads` → `/usr/src/app/uploads`. Académico conserva su
+`/edupay-backend-uploads` → `/usr/src/app/uploads` (`UPLOAD_DIR`), donde se
+almacenan los PDF de boletas referenciados por `boletaFileUrl` (`/uploads/<uuid>.pdf`).
+Las boletas locales se descargan con autenticación JWT, permiso `view:payments` y
+control de colegio mediante `GET /api/payments/:id/boleta` y
+`GET /api/payments/groups/:id/boleta` (cabeceras `Content-Type: application/pdf`,
+`Content-Disposition: inline`, `Cache-Control: private, no-store` y
+`X-Content-Type-Options: nosniff`), sin servido estático bajo `/api/uploads`.
+Los correos adjuntan las boletas locales directamente desde disco, y las URLs
+externas `http(s)` permitidas al adjuntar boleta conservan su comportamiento
+directo actual. Académico conserva su
 almacenamiento privado, STORAGE_ROOT y STORAGE_TEMP_ROOT; verificar sus montajes
 reales antes de recrear el servicio. ClamAV es una dependencia de la API para
 análisis de archivos; sus originales de evidencia mantienen la política del ADR

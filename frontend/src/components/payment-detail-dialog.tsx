@@ -2,7 +2,11 @@
 
 import type { ReactNode } from "react";
 import type { Payment } from "@/lib/api";
-import { resolveUploadUrl } from "@/lib/api";
+import { BoletaDownloadButton } from "@/components/boleta-download-button";
+import {
+  getPaymentBoletaFileUrl,
+  getPaymentBoletaNumber,
+} from "@/lib/payment-group-utils";
 import {
   Dialog,
   DialogContent,
@@ -12,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { formatPaymentDate } from "@/lib/format-payment-date";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
-import { FileText, Download } from "lucide-react";
+import { FileText, Download, Loader2 } from "lucide-react";
 
 function formatDateTime(value: string): string {
   const d = new Date(value);
@@ -156,27 +160,39 @@ export function PaymentDetailDialog({
           </DetailBlock>
 
           <DetailBlock label="Comprobante / boleta">
-            {payment.boletaFileUrl ? (
+            {getPaymentBoletaFileUrl(payment) ? (
               <div className="flex flex-col sm:flex-row sm:items-center gap-3">
                 <div className="text-sm">
-                  {payment.boletaNumber ? (
+                  {getPaymentBoletaNumber(payment) ? (
                     <p>
-                      N° <span className="font-mono">{payment.boletaNumber}</span>
+                      N°{" "}
+                      <span className="font-mono">
+                        {getPaymentBoletaNumber(payment)}
+                      </span>
                     </p>
                   ) : (
                     <p className="text-[var(--color-text-muted)]">Archivo adjunto</p>
                   )}
                 </div>
-                <a
-                  href={resolveUploadUrl(payment.boletaFileUrl)}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 w-fit px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 text-xs font-medium border border-slate-700 hover:border-blue-500/30 transition-colors"
+                <BoletaDownloadButton
+                  paymentId={payment.id}
+                  groupId={payment.paymentGroup?.id ?? payment.paymentGroupId}
+                  boletaFileUrl={getPaymentBoletaFileUrl(payment)}
+                  boletaNumber={getPaymentBoletaNumber(payment)}
+                  className="inline-flex items-center gap-2 w-fit px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-blue-400 hover:text-blue-300 text-xs font-medium border border-slate-700 hover:border-blue-500/30 transition-colors disabled:opacity-60 disabled:cursor-wait"
                 >
-                  <FileText className="w-3.5 h-3.5" />
-                  Abrir PDF
-                  <Download className="w-3 h-3 opacity-70" />
-                </a>
+                  {({ loading }) => (
+                    <>
+                      {loading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="w-3.5 h-3.5" />
+                      )}
+                      {loading ? "Abriendo PDF..." : "Abrir PDF"}
+                      {!loading && <Download className="w-3 h-3 opacity-70" />}
+                    </>
+                  )}
+                </BoletaDownloadButton>
               </div>
             ) : (
               <span className="text-[var(--color-text-muted)]">Sin comprobante</span>

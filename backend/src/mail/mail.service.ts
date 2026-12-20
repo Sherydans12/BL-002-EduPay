@@ -20,6 +20,10 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Resend } from 'resend';
 import { CommunicationsService } from '../communications/communications.service';
 import {
+  isExternalBoletaUrl,
+  resolveVerifiedLocalBoletaFile,
+} from '../payments/boleta-storage.util';
+import {
   renderBoletaTemplate,
   renderConsolidatedReminderTemplate,
   renderCustomMessageTemplate,
@@ -631,7 +635,7 @@ export class MailService {
     fileUrl: string;
     filename: string;
   }) {
-    if (/^https?:\/\//i.test(attachment.fileUrl)) {
+    if (isExternalBoletaUrl(attachment.fileUrl)) {
       return {
         filename: attachment.filename,
         path: attachment.fileUrl,
@@ -639,14 +643,21 @@ export class MailService {
       };
     }
 
-    const attachmentPath = path.resolve(
-      process.cwd(),
-      attachment.fileUrl.replace(/^\/+/, ''),
+    const resolved = await resolveVerifiedLocalBoletaFile(
+      attachment.fileUrl,
+      this.config.get<string>('UPLOAD_DIR'),
     );
+    if (resolved.status !== 'ok') {
+      throw new Error(
+        resolved.status === 'invalid_path'
+          ? 'Ruta de adjunto inválida'
+          : 'Archivo de boleta no encontrado en disco',
+      );
+    }
 
     return {
       filename: attachment.filename,
-      content: await fs.readFile(attachmentPath),
+      content: await fs.readFile(resolved.filePath),
       contentType: 'application/pdf',
     };
   }
