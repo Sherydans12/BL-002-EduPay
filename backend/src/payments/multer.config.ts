@@ -1,13 +1,24 @@
 import { BadRequestException } from '@nestjs/common';
+import * as fs from 'node:fs';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
 import { v4 as uuid } from 'uuid';
+import { resolveUploadDir } from './boleta-storage.util';
 
 export const multerConfig = {
   storage: diskStorage({
-    destination: './uploads',
+    destination: (_req, _file, cb) => {
+      try {
+        const uploadDir = resolveUploadDir(process.env.UPLOAD_DIR);
+        fs.mkdirSync(uploadDir, { recursive: true });
+        cb(null, uploadDir);
+      } catch (error) {
+        cb(error as Error, '');
+      }
+    },
     filename: (_req, file, cb) => {
-      const uniqueName = `${uuid()}${extname(file.originalname)}`;
+      const ext = extname(file.originalname) || '.pdf';
+      const uniqueName = `${uuid()}${ext}`;
       cb(null, uniqueName);
     },
   }),

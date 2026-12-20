@@ -11,8 +11,10 @@ import {
   UseInterceptors,
   UploadedFile,
   Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import { createReadStream } from 'node:fs';
 import type { Response } from 'express';
 import {
   ApiTags,
@@ -24,7 +26,7 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { PaymentsService } from './payments.service';
+import { PaymentsService, ResolvedBoletaDownload } from './payments.service';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { CreatePaymentBatchDto } from './dto/create-payment-batch.dto';
 import { FilterPaymentsDto } from './dto/filter-payments.dto';
@@ -35,6 +37,7 @@ import { multerConfig } from './multer.config';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
+import { SkipTransform } from '../common/decorators/skip-transform.decorator';
 
 @ApiTags('payments')
 @Controller(['payments', 'v1/payments'])
@@ -363,6 +366,30 @@ export class PaymentsController {
     return this.paymentsService.findGroups(filters);
   }
 
+  @Get('groups/:id/boleta')
+  @RequirePermissions('view:payments')
+  @SkipTransform()
+  @ApiOperation({
+    summary: 'Descargar o visualizar la boleta PDF de una transacción',
+  })
+  @ApiParam({
+    name: 'id',
+    type: Number,
+    description: 'ID del grupo/transacción de pago',
+  })
+  @ApiResponse({ status: 200, description: 'Archivo PDF de la boleta' })
+  @ApiResponse({
+    status: 404,
+    description: 'Transacción o boleta no encontrada',
+  })
+  async downloadGroupBoleta(
+    @Param('id', ParseIntPipe) id: number,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const file = await this.paymentsService.getPaymentGroupBoletaFile(id);
+    return this.buildBoletaStream(file, res);
+  }
+
   @Delete('groups/:id')
   @RequirePermissions('manage:payments')
   @ApiOperation({ summary: 'Anular una transacción de pago completa' })
@@ -425,6 +452,23 @@ export class PaymentsController {
     );
   }
 
+  @Get(':id/boleta')
+  @RequirePermissions('view:payments')
+  @SkipTransform()
+  @ApiOperation({
+    summary: 'Descargar o visualizar la boleta PDF de un pago',
+  })
+  @ApiParam({ name: 'id', type: Number, description: 'ID del pago' })
+  @ApiResponse({ status: 200, description: 'Archivo PDF de la boleta' })
+  @ApiResponse({ status: 404, description: 'Pago o boleta no encontrada' })
+  async downloadPaymentBoleta(
+    @Param('id', ParseIntPipe) id: number,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const file = await this.paymentsService.getPaymentBoletaFile(id);
+    return this.buildBoletaStream(file, res);
+  }
+
   @Get(':id')
   @RequirePermissions('view:payments')
   @ApiOperation({ summary: 'Obtener un pago por ID' })
@@ -436,5 +480,25 @@ export class PaymentsController {
   @ApiResponse({ status: 404, description: 'Pago no encontrado' })
   findOne(@Param('id', ParseIntPipe) id: number) {
     return this.paymentsService.findOne(id);
+  }
+
+  private buildBoletaStream(
+    file: ResolvedBoletaDownload,
+    res: Response,
+  ): StreamableFile {
+    const disposition = `inline; filename="${file.filename}"`;
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': disposition,
+      'Content-Length': String(file.size),
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+
+    return new StreamableFile(createReadStream(file.filePath), {
+      type: 'application/pdf',
+      disposition,
+      length: file.size,
+    });
   }
 }

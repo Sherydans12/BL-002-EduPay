@@ -4,6 +4,7 @@ import {
   IsDateString,
   IsOptional,
   IsString,
+  Matches,
   IsArray,
   IsBoolean,
   ArrayMinSize,
@@ -18,6 +19,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentMethod } from '@prisma/client';
 import { Type, Transform, plainToInstance } from 'class-transformer';
 import { PaymentAllocationDto } from './payment-allocation.dto';
+import { BOLETA_FILE_URL_REGEX } from '../boleta-storage.util';
 
 function parseAllocationsFromMultipart(value: unknown): unknown {
   const rows = Array.isArray(value)
@@ -101,6 +103,10 @@ export class CreatePaymentBatchDto {
   })
   @IsOptional()
   @IsString()
+  @Matches(BOLETA_FILE_URL_REGEX, {
+    message:
+      'boletaFileUrl debe ser una URL HTTP(S) o una ruta /uploads que apunte a un PDF',
+  })
   boletaFileUrl?: string;
 
   @ApiPropertyOptional({

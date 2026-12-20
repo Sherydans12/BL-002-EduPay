@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   ChargeStatus,
   PaymentMethod,
@@ -26,6 +28,17 @@ import { CreatePaymentDto } from './dto/create-payment.dto';
 import { FilterPaymentsDto } from './dto/filter-payments.dto';
 import { MarkChargePaidDto } from './dto/mark-charge-paid.dto';
 import { UpdatePaymentGroupDto } from './dto/update-payment-group.dto';
+import {
+  buildSafeBoletaFilename,
+  isExternalBoletaUrl,
+  resolveVerifiedLocalBoletaFile,
+} from './boleta-storage.util';
+
+export type ResolvedBoletaDownload = {
+  filePath: string;
+  size: number;
+  filename: string;
+};
 
 const RELATED_RECORD_NOT_FOUND =
   'Registro relacionado no encontrado o pertenece a otro colegio';
@@ -66,6 +79,7 @@ export class PaymentsService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly mailService: MailService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -781,6 +795,131 @@ export class PaymentsService implements OnModuleInit {
       throw new NotFoundException(`Payment #${id} not found`);
     }
     return payment;
+  }
+
+  private resolveBoletaTenantId(): string {
+    const store = this.tenantContext.getStore();
+    const tenantId = store?.tenantId?.trim() || null;
+
+    if (!tenantId) {
+      if (store?.isSuperAdmin) {
+        throw new BadRequestException(
+          'Debe seleccionar un colegio para descargar una boleta',
+        );
+      }
+      throw new NotFoundException('Boleta no encontrada');
+    }
+
+    return tenantId;
+  }
+
+  private async resolveBoletaDownload(
+    boletaFileUrl: string | null | undefined,
+    boletaNumber: string | null | undefined,
+    fallbackId: number,
+  ): Promise<ResolvedBoletaDownload> {
+    const rawUrl = boletaFileUrl?.trim();
+    if (!rawUrl || isExternalBoletaUrl(rawUrl)) {
+      throw new NotFoundException('Boleta no encontrada');
+    }
+
+    const uploadDir =
+      this.config?.get<string>('UPLOAD_DIR') ?? process.env.UPLOAD_DIR;
+    const resolved = await resolveVerifiedLocalBoletaFile(rawUrl, uploadDir);
+
+    if (resolved.status === 'invalid_path') {
+      throw new BadRequestException('Ruta de boleta inválida');
+    }
+    if (resolved.status !== 'ok') {
+      throw new NotFoundException('Boleta no encontrada');
+    }
+
+    return {
+      filePath: resolved.filePath,
+      size: resolved.size,
+      filename: buildSafeBoletaFilename(boletaNumber, fallbackId),
+    };
+  }
+
+  async getPaymentBoletaFile(
+    paymentId: number,
+  ): Promise<ResolvedBoletaDownload> {
+    const tenantId = this.resolveBoletaTenantId();
+
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        id: paymentId,
+        tenantId,
+        deletedAt: null,
+        OR: [
+          { paymentGroupId: null },
+          { paymentGroup: { is: { deletedAt: null, tenantId } } },
+        ],
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        boletaFileUrl: true,
+        boletaNumber: true,
+        paymentGroup: {
+          select: {
+            id: true,
+            tenantId: true,
+            boletaFileUrl: true,
+            boletaNumber: true,
+          },
+        },
+      },
+    });
+
+    if (
+      !payment ||
+      payment.tenantId !== tenantId ||
+      (payment.paymentGroup && payment.paymentGroup.tenantId !== tenantId)
+    ) {
+      throw new NotFoundException('Boleta no encontrada');
+    }
+
+    const boletaFileUrl =
+      payment.paymentGroup?.boletaFileUrl ?? payment.boletaFileUrl;
+    const boletaNumber =
+      payment.paymentGroup?.boletaNumber ?? payment.boletaNumber;
+
+    return this.resolveBoletaDownload(
+      boletaFileUrl,
+      boletaNumber,
+      payment.paymentGroup?.id ?? payment.id,
+    );
+  }
+
+  async getPaymentGroupBoletaFile(
+    groupId: number,
+  ): Promise<ResolvedBoletaDownload> {
+    const tenantId = this.resolveBoletaTenantId();
+
+    const group = await this.prisma.paymentGroup.findFirst({
+      where: {
+        id: groupId,
+        tenantId,
+        deletedAt: null,
+      },
+      select: {
+        id: true,
+        tenantId: true,
+        boletaFileUrl: true,
+        boletaNumber: true,
+      },
+    });
+
+    if (!group || group.tenantId !== tenantId) {
+      throw new NotFoundException('Boleta no encontrada');
+    }
+
+    return this.resolveBoletaDownload(
+      group.boletaFileUrl,
+      group.boletaNumber,
+      group.id,
+    );
   }
 
   async removeGroup(id: number) {
