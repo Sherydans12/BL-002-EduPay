@@ -52,7 +52,29 @@ export function yearCharges(
       AND c."deletedAt" IS NULL`;
 }
 
-/** Pagos vigentes del año imputados a cargos de matrículas ACTIVE. */
+/**
+ * Dinero del año (ADR-0031, ADR-0032). Suma a `yearCharges` lo ya pagado por
+ * alumnos dados de baja: el ingreso ocurrió aunque la matrícula sea INACTIVE.
+ * Se usa con `BILLED_AMOUNT`, para que su saldo impago no cuente.
+ */
+export function yearRevenueCharges(
+  tenantId: string,
+  academicYearId: number,
+): Prisma.Sql {
+  return Prisma.sql`
+    FROM charges c
+    JOIN enrollments e ON e.id = c."enrollmentId" AND e."tenantId" = c."tenantId"
+    JOIN students s ON s.id = e."studentId" AND s."tenantId" = e."tenantId" AND s."deletedAt" IS NULL
+    WHERE c."tenantId" = ${tenantId}
+      AND e."academicYearId" = ${academicYearId}
+      AND (e.status = 'ACTIVE' OR c."paidAmount" > 0)
+      AND c."deletedAt" IS NULL`;
+}
+
+/** Monto emitido de un cargo; de una matrícula de baja, solo lo pagado. */
+export const BILLED_AMOUNT = Prisma.sql`(CASE WHEN e.status = 'ACTIVE' THEN c.amount ELSE c."paidAmount" END)`;
+
+/** Pagos vigentes del año, incluidos los de alumnos dados de baja. */
 export function yearPayments(
   tenantId: string,
   academicYearId: number,
@@ -65,7 +87,6 @@ export function yearPayments(
     LEFT JOIN payment_groups g ON g.id = p."paymentGroupId"
     WHERE p."tenantId" = ${tenantId}
       AND e."academicYearId" = ${academicYearId}
-      AND e.status = 'ACTIVE'
       AND p."deletedAt" IS NULL
       AND (p."paymentGroupId" IS NULL OR g."deletedAt" IS NULL)`;
 }

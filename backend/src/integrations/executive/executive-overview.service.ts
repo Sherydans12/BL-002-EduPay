@@ -8,11 +8,13 @@ import {
   isBoundedText,
 } from './executive-cursor';
 import {
+  BILLED_AMOUNT,
   overdueCharge,
   todayInChile,
   toCalendarDate,
   yearCharges,
   yearPayments,
+  yearRevenueCharges,
 } from './executive-sql';
 import { ExecutiveScopeService } from './executive-scope.service';
 import type { ExecutivePrincipal } from './executive.types';
@@ -93,7 +95,9 @@ export class ExecutiveOverviewService {
     const asOf = this.scope.asOf();
     const charges = yearCharges(tenantId, year.id);
     const payments = yearPayments(tenantId, year.id);
-    const overdue = overdueCharge(asOf);
+    const revenue = yearRevenueCharges(tenantId, year.id);
+    // La deuda sigue siendo solo de matrículas ACTIVE.
+    const overdue = Prisma.sql`(e.status = 'ACTIVE' AND ${overdueCharge(asOf)})`;
     const today = todayInChile(asOf);
     const startDate = toCalendarDate(year.startDate);
 
@@ -126,19 +130,19 @@ export class ExecutiveOverviewService {
         }[]
       >(Prisma.sql`
         SELECT
-          COALESCE(SUM(c.amount) FILTER (WHERE c.status <> 'CANCELLED'), 0)::float8 AS expected,
+          COALESCE(SUM(${BILLED_AMOUNT}) FILTER (WHERE c.status <> 'CANCELLED'), 0)::float8 AS expected,
           COALESCE(SUM(c."paidAmount") FILTER (WHERE c.status <> 'CANCELLED'), 0)::float8 AS collected,
           COALESCE(SUM(c.amount - c."paidAmount") FILTER (WHERE ${overdue}), 0)::float8 AS overdue_debt,
           (COUNT(DISTINCT e."studentId") FILTER (WHERE ${overdue}))::int AS overdue_students
-        ${charges}`),
+        ${revenue}`),
       this.prisma.$queryRaw<(Breakdown & { is_fee: boolean })[]>(Prisma.sql`
         SELECT
           c."isEnrollmentFee" AS is_fee,
-          COALESCE(SUM(c.amount), 0)::float8 AS expected,
+          COALESCE(SUM(${BILLED_AMOUNT}), 0)::float8 AS expected,
           COALESCE(SUM(c."paidAmount"), 0)::float8 AS collected,
           COALESCE(SUM(c.amount - c."paidAmount") FILTER (WHERE ${overdue}), 0)::float8 AS overdue,
-          COALESCE(SUM(GREATEST(c.amount - c."paidAmount", 0)) FILTER (WHERE NOT ${overdue}), 0)::float8 AS pending
-        ${charges}
+          COALESCE(SUM(GREATEST(${BILLED_AMOUNT} - c."paidAmount", 0)) FILTER (WHERE NOT ${overdue}), 0)::float8 AS pending
+        ${revenue}
           AND c.status <> 'CANCELLED'
         GROUP BY c."isEnrollmentFee"`),
       this.prisma.$queryRaw<{ issued: number; paid: number }[]>(Prisma.sql`
@@ -226,11 +230,11 @@ export class ExecutiveOverviewService {
         ) en ON en."courseId" = co.id
         LEFT JOIN (
           SELECT e."courseId",
-                 SUM(c.amount) FILTER (WHERE c.status <> 'CANCELLED') AS expected,
+                 SUM(${BILLED_AMOUNT}) FILTER (WHERE c.status <> 'CANCELLED') AS expected,
                  SUM(c."paidAmount") FILTER (WHERE c.status <> 'CANCELLED') AS collected,
                  SUM(c.amount - c."paidAmount") FILTER (WHERE ${overdue}) AS overdue_debt,
                  COUNT(DISTINCT e."studentId") FILTER (WHERE ${overdue}) AS overdue_students
-          ${charges}
+          ${revenue}
           GROUP BY e."courseId"
         ) ch ON ch."courseId" = co.id
         WHERE co."tenantId" = ${tenantId}

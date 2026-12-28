@@ -192,10 +192,10 @@ Se revisaron todas las escrituras sobre la tabla `charges` y referencias a `dueD
       overdueDebt: number;
       overdueStudentsCount: number;
       collectionRate: number;
-    }>; // todos los cursos del año (solo Enrollments ACTIVE)
+    }>; // todos los cursos del año
   }
   ```
-- **SQL:** todas las métricas se calculan con consultas SQL agregadas filtrando explícitamente `WHERE "tenantId" = $1`, `"academicYearId" = $2` y `enrollments.status = 'ACTIVE'`, aplicando el predicado canónico `"dueDate"::date < (now() AT TIME ZONE 'America/Santiago')::date` para morosidad.
+- **SQL:** todas las métricas se calculan con consultas SQL agregadas filtrando explícitamente `WHERE "tenantId" = $1`, `"academicYearId" = $2` y `enrollments.status = 'ACTIVE'` (salvo lo ya pagado por alumnos dados de baja, decisión 12), aplicando el predicado canónico `"dueDate"::date < (now() AT TIME ZONE 'America/Santiago')::date` para morosidad.
 
 #### 4.3 `GET /api/integrations/executive/v1/students/by-canonical/:canonicalStudentId/financial-summary`
 
@@ -494,6 +494,7 @@ Implementada en la rama local `codex/panel-direccion-bl` (base `109ef303`), sin 
 9. **Sin `Cache-Control`** salvo en el lookup (`private, no-store`).
 10. El regex del middleware se usó tal como figura en el ADR (sin anclar).
 11. **Estado de `tsc`:** `tsc --noEmit -p tsconfig.json` reporta 5 errores preexistentes en `src/portal/portal.service.spec.ts` (propiedades `enrollment2027`/`historicalEnrollment2027`); no se modificó ese archivo. `tsc -p tsconfig.build.json` y `nest build` pasan.
+12. **Alumnos dados de baja (28-12-2026).** `dashboard` conserva el dinero recibido de matrículas `INACTIVE` de alumnos no eliminados: cuenta en `collectedRevenue`, en los desgloses, en el curso, en los ingresos del mes y en `revenueByMonth`. En `expectedRevenue` suma ese mismo monto. Su saldo impago no entra en emitido, vencido ni pendiente, y el alumno no cuenta en `activeStudents`, `overdueStudentsCount`, `studentsIssued` ni `studentsPaid`. La forma de la respuesta no cambia.
 
 ### Medición para los índices diferidos
 

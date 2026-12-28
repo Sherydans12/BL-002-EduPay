@@ -19,9 +19,11 @@ Decisión del 28 de diciembre de 2026. Un alumno que se retira deja cuotas que e
 
 Ambos exigen un colegio en el contexto y solo ven a sus alumnos.
 
-## Consecuencia pendiente
+## Después de la baja en Académico
 
-El namespace ejecutivo ([ADR-0031](ADR-0031-executive-read-namespace.md)) suma solo matrículas `ACTIVE`. Si se da de baja la matrícula del año en curso, los pagos de ese alumno salen de los totales del Panel de Dirección. Cambiarlo requiere revisar ese contrato.
+- Los cursos de Pagos (listado, detalle y exportación) cuentan y muestran solo matrículas `ACTIVE`. `Student.courseId` sigue apuntando al último curso, por lo que no basta para saber quién está matriculado.
+- El dinero recibido se conserva en los montos del curso y en el Panel de Dirección ([ADR-0031](ADR-0031-executive-read-namespace.md), decisión 12).
+- El alumno sigue disponible en **Alumnos**, con su ficha, pagos y boletas.
 
 ## Publicación
 
