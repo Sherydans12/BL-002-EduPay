@@ -8,9 +8,10 @@ import {
   IsEnum,
   IsBoolean,
 } from 'class-validator';
-import { Transform, Type } from 'class-transformer';
+import { Type } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { MAX_PAGE_LIMIT } from '../../common/pagination/page-limit';
+import { TextBoolean } from '../../common/decorators/text-boolean.decorator';
 
 export class FilterPaymentsDto {
   @ApiPropertyOptional({
@@ -79,13 +80,7 @@ export class FilterPaymentsDto {
     example: true,
   })
   @IsOptional()
-  @Transform(({ value }) =>
-    value === true || value === 'true'
-      ? true
-      : value === false || value === 'false'
-        ? false
-        : value,
-  )
+  @TextBoolean()
   @IsBoolean()
   isBoletaPending?: boolean;
 

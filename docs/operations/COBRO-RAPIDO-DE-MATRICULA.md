@@ -12,7 +12,9 @@ El año es el próximo que aún no comienza, aunque el **Año de trabajo** sea o
 4. En **Boleta**, escribe el número y adjunta el PDF, o elige **Dejar pendiente**. Un cobro de varios hermanos lleva una sola boleta por el total.
 5. **Registrar** (o Ctrl+Enter). El medio, la fecha y la opción de boleta se conservan para la familia siguiente; el número y el PDF no.
 
-Con número y PDF, la boleta se envía al correo del apoderado. Una boleta pendiente se adjunta en **Historial Pagos → Bandeja de Pendientes**, con `manage:payments`.
+Con número y PDF, la boleta se envía adjunta al correo del apoderado. Una boleta pendiente queda en **Historial Pagos → Bandeja de Pendientes**, que muestra las de todos los años. Al adjuntarla ahí, con `manage:payments`, se envía el mismo correo.
+
+El envío depende de **Comunicaciones → Configurar Envíos → Notificación de boleta**. Si está desactivado, el pago y la boleta se guardan, pero no sale ningún correo ni queda registro del envío.
 
 ## Qué significa cada estado
 

@@ -59,11 +59,11 @@ export function PendingBoletasTable({
   const fetchPendingBoletas = useCallback(async () => {
     setLoading(true);
     try {
-      const response = await paymentsApi.getGroups({
-        page: String(page),
-        limit: "20",
-        isBoletaPending: "true",
-      });
+      // Todos los años: una matrícula 2027 se cobra con 2026 como año de trabajo.
+      const response = await paymentsApi.getGroups(
+        { page: String(page), limit: "20", isBoletaPending: "true" },
+        null,
+      );
       setGroups(response.data);
       setTotal(response.meta.total);
       setTotalPages(response.meta.totalPages ?? response.meta.lastPage ?? 1);
@@ -164,8 +164,8 @@ export function PendingBoletasTable({
             <div>
               <h2 className="font-semibold text-white">Boletas pendientes</h2>
               <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Pagos que requieren respaldo PDF o URL antes de notificar al
-                apoderado.
+                Pagos de todos los años que requieren respaldo PDF o URL antes
+                de notificar al apoderado.
               </p>
             </div>
           </div>
@@ -225,9 +225,11 @@ export function PendingBoletasTable({
                           </p>
                         </td>
                         <td className="max-w-52 px-6 py-4 text-sm text-white">
-                          {group.payments
-                            .map((payment) => payment.student.name)
-                            .join(", ")}
+                          {[
+                            ...new Set(
+                              group.payments.map(({ student }) => student.name),
+                            ),
+                          ].join(", ")}
                         </td>
                         <td className="px-6 py-4 text-sm font-bold tabular-nums text-emerald-400">
                           ${group.totalAmount.toLocaleString("es-CL")}

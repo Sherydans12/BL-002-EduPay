@@ -5,9 +5,9 @@ import {
   IsOptional,
   IsString,
 } from 'class-validator';
-import { Transform } from 'class-transformer';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentMethod } from '@prisma/client';
+import { TextBoolean } from '../../common/decorators/text-boolean.decorator';
 
 export class UpdatePaymentGroupDto {
   @ApiPropertyOptional({
@@ -45,11 +45,7 @@ export class UpdatePaymentGroupDto {
     description: 'Indica si la transacción queda pendiente de boleta',
     example: true,
   })
-  @Transform(({ value }) =>
-    value == null || value === ''
-      ? undefined
-      : value === true || value === 'true',
-  )
+  @TextBoolean()
   @IsOptional()
   @IsBoolean()
   isBoletaPending?: boolean;

@@ -9,7 +9,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentMethod } from '@prisma/client';
-import { Transform } from 'class-transformer';
+import { TextBoolean } from '../../common/decorators/text-boolean.decorator';
 
 export class CreatePaymentDto {
   @ApiProperty({
@@ -96,11 +96,7 @@ export class CreatePaymentDto {
       'Indica que la boleta quedará pendiente de emisión/carga posterior',
     example: true,
   })
-  @Transform(({ value }) =>
-    value == null || value === ''
-      ? undefined
-      : value === true || value === 'true',
-  )
+  @TextBoolean()
   @IsOptional()
   @IsBoolean()
   isBoletaPending?: boolean;
@@ -111,11 +107,7 @@ export class CreatePaymentDto {
     default: true,
     example: true,
   })
-  @Transform(({ value }) =>
-    value == null || value === ''
-      ? undefined
-      : value === true || value === 'true',
-  )
+  @TextBoolean()
   @IsOptional()
   @IsBoolean()
   sendEmailNotification?: boolean;

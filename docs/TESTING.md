@@ -72,6 +72,12 @@ Variables por defecto (sobreescribibles):
 
 El archivo `test/global-setup.ts` ejecuta `prisma migrate deploy` antes de los e2e.
 
+### Backend — entrega de boletas
+
+`test/boleta-delivery.e2e-spec.ts` reemplaza solo al proveedor de correo.
+Comprueba que el PDF guardado va adjunto al registrar o al completar una boleta
+pendiente, los filtros emitida/pendiente y que editar un pago no cambie su estado.
+
 ### Backend — promoción anual (ADR-0034)
 
 `test/annual-prepayment.e2e-spec.ts` cubre montos exactos, matrícula ya pagada,
