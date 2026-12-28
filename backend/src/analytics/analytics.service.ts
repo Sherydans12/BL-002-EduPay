@@ -178,6 +178,7 @@ export class AnalyticsService {
               enrollments: {
                 where: { ...enrollmentWhere, student: { deletedAt: null } },
                 select: {
+                  status: true,
                   charges: {
                     where: {
                       deletedAt: null,
@@ -369,7 +370,10 @@ export class AnalyticsService {
         return {
           courseId: c.id,
           courseName: c.name,
-          totalStudents: roster.length,
+          totalStudents:
+            'enrollments' in c
+              ? c.enrollments.filter(({ status }) => status === 'ACTIVE').length
+              : roster.length,
           expectedRevenue: expected,
           collectedRevenue: collected,
           overdueDebt: overdue,

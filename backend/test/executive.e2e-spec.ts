@@ -524,6 +524,89 @@ describe('Namespace ejecutivo de solo lectura (ADR-0031, e2e)', () => {
       ]);
     });
 
+    it('conserva lo pagado por un alumno dado de baja, sin sumar su saldo ni contarlo', async () => {
+      const read = async () =>
+        (
+          await get(
+            `/dashboard?canonicalAcademicYearId=${CANONICAL.yearA}`,
+            await tokenFor(),
+          ).expect(200)
+        ).body as Json;
+      const before = await read();
+      const enrollment = await prisma.enrollment.findFirstOrThrow({
+        where: { tenantId: TENANT_A, status: 'INACTIVE' },
+      });
+      const concept = await prisma.paymentConcept.findFirstOrThrow({
+        where: { tenantId: TENANT_A, name: 'Mensualidad 2026' },
+      });
+      const base = {
+        tenantId: TENANT_A,
+        studentId: enrollment.studentId,
+        conceptId: concept.id,
+      };
+      const seed = (amount: number, paidAmount: number) =>
+        prisma.charge.create({
+          data: {
+            ...base,
+            enrollmentId: enrollment.id,
+            amount,
+            paidAmount,
+            dueDate: new Date('2026-06-05T00:00:00.000Z'),
+            status: paidAmount === amount ? 'PAID' : 'OVERDUE',
+          },
+        });
+      const charges = [
+        await seed(40000, 40000),
+        await seed(30000, 10000),
+        await seed(25000, 0),
+      ];
+      const payments = await Promise.all(
+        [charges[0], charges[1]].map(({ id, paidAmount }) =>
+          prisma.payment.create({
+            data: {
+              ...base,
+              chargeId: id,
+              amount: paidAmount,
+              method: 'CASH',
+              paymentDate: new Date('2026-06-05T00:00:00.000Z'),
+            },
+          }),
+        ),
+      );
+      try {
+        const after = await read();
+        const june = (body: Json) =>
+          body.revenueByMonth.find((m: Json) => m.month === '2026-06').total;
+        const course = (body: Json) =>
+          body.courses.find(
+            (item: Json) => item.canonicalCourseId === CANONICAL.courseA2,
+          );
+        expect(june(after) - june(before)).toBe(50000);
+        for (const [now, prior] of [
+          [after.kpis, before.kpis],
+          [course(after), course(before)],
+        ]) {
+          expect(now.collectedRevenue - prior.collectedRevenue).toBe(50000);
+          expect(now.expectedRevenue - prior.expectedRevenue).toBe(50000);
+          expect(now.activeStudents).toBe(prior.activeStudents);
+          expect(now.overdueDebt).toBe(prior.overdueDebt);
+          expect(now.overdueStudentsCount).toBe(prior.overdueStudentsCount);
+        }
+        expect(after.mensualidadesBreakdown).toEqual({
+          ...before.mensualidadesBreakdown,
+          expected: before.mensualidadesBreakdown.expected + 50000,
+          collected: before.mensualidadesBreakdown.collected + 50000,
+        });
+      } finally {
+        await prisma.payment.deleteMany({
+          where: { id: { in: payments.map(({ id }) => id) } },
+        });
+        await prisma.charge.deleteMany({
+          where: { id: { in: charges.map(({ id }) => id) } },
+        });
+      }
+    });
+
     it('exige año canónico válido y responde 404 si no existe en el colegio', async () => {
       const token = await tokenFor();
       await get('/dashboard', token).expect(400);

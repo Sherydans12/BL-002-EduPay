@@ -1,4 +1,5 @@
 import { INestApplication } from '@nestjs/common';
+import * as ExcelJS from 'exceljs';
 import request from 'supertest';
 import { App } from 'supertest/types';
 
@@ -210,6 +211,79 @@ describe('Student withdrawals (e2e)', () => {
     expect(
       await prisma.charge.findUniqueOrThrow({ where: { id: cancelled.id } }),
     ).toMatchObject({ status: 'CANCELLED', deletedAt: null, paidAmount: 0 });
+  });
+
+  it('drops a closed enrollment from its course and keeps the money received', async () => {
+    const { courseId, academicYearId } =
+      await prisma.enrollment.findUniqueOrThrow({
+        where: { id: enrollmentId },
+      });
+    const paid = await charge({ paidAmount: 1000, status: 'PAID' });
+    await pay(paid.id, 1000);
+    await charge({ status: 'CANCELLED' });
+
+    const read = async (query: string) => {
+      const api = request(app.getHttpServer());
+      const detail = await api
+        .get(`/api/courses/${courseId}${query}`)
+        .set(auth())
+        .expect(200);
+      const list = await request(app.getHttpServer())
+        .get(`/api/courses${query}`)
+        .set(auth())
+        .expect(200);
+      const file = await request(app.getHttpServer())
+        .get(`/api/courses/export${query}`)
+        .set(auth())
+        .buffer(true)
+        .parse((res, done) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => done(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(file.body);
+      const row = workbook.worksheets[0]
+        .getRows(1, workbook.worksheets[0].rowCount)!
+        .find((item) => item.getCell(1).value === courseId);
+      return {
+        exported: row?.getCell(4).value as number,
+        students: detail.body.data.students.map(({ id }: { id: number }) => id),
+        course: list.body.data.find(
+          ({ id }: { id: number }) => id === courseId,
+        ),
+      };
+    };
+    const queries = ['', `?academicYearId=${academicYearId}`];
+    const active = await Promise.all(queries.map(read));
+    try {
+      await prisma.enrollment.update({
+        where: { id: enrollmentId },
+        data: { status: 'INACTIVE' },
+      });
+      for (const [index, query] of queries.entries()) {
+        const before = active[index];
+        const after = await read(query);
+        expect(before.students).toContain(ctx.studentId);
+        expect(after.students).not.toContain(ctx.studentId);
+        expect(after.exported).toBe(before.exported - 1);
+        expect(after.course).toEqual({
+          ...before.course,
+          activeStudents: before.course.activeStudents - 1,
+        });
+        expect(after.course).toMatchObject({
+          collectedRevenue: 1000,
+          expectedRevenue: 1000,
+          overdueDebt: 0,
+        });
+      }
+    } finally {
+      await prisma.enrollment.update({
+        where: { id: enrollmentId },
+        data: { status: 'ACTIVE' },
+      });
+    }
   });
 
   it('requires a session, the payments permission and the student’s own school', async () => {

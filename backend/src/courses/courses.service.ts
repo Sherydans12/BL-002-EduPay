@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
 import { buildWorkbook } from '../common/excel/excel.helper';
-import { Prisma, StudentStatus } from '@prisma/client';
+import { EnrollmentStatus, Prisma, StudentStatus } from '@prisma/client';
 import { buildCourseSearchWhere } from '../common/search/flexible-search';
 import { AcademicYearsService } from '../academic-years/academic-years.service';
 import { tenantContext } from '../core/tenant/tenant.context';
@@ -11,6 +11,14 @@ import { AcademicAuthorityService } from '../academic-authority/academic-authori
 
 /** Course.tenantId database default, used when no tenant context exists. */
 const DEFAULT_TENANT_ID = 'colegio-conquistadores';
+
+/**
+ * `Student.courseId` keeps pointing at the course after a withdrawal, so
+ * listing by it must drop the students whose enrollment there is INACTIVE.
+ */
+const notWithdrawnFrom = (courseId: number): Prisma.StudentWhereInput => ({
+  enrollments: { none: { courseId, status: EnrollmentStatus.INACTIVE } },
+});
 
 @Injectable()
 export class CoursesService {
@@ -66,6 +74,7 @@ export class CoursesService {
                     student: { deletedAt: null },
                   },
                   select: {
+                    status: true,
                     charges: {
                       where: { deletedAt: null, status: { not: 'CANCELLED' } },
                     },
@@ -76,6 +85,10 @@ export class CoursesService {
             .then((rows) =>
               rows.map(({ enrollments, ...course }) => ({
                 ...course,
+                // A withdrawn student leaves the head count, not the money.
+                activeStudents: enrollments.filter(
+                  ({ status }) => status === EnrollmentStatus.ACTIVE,
+                ).length,
                 roster: enrollments,
               })),
             )
@@ -85,13 +98,25 @@ export class CoursesService {
               include: {
                 students: {
                   where: { status: 'ACTIVE', deletedAt: null },
-                  include: { charges: { where: { deletedAt: null } } },
+                  include: {
+                    enrollments: {
+                      where: { status: EnrollmentStatus.INACTIVE },
+                      select: { courseId: true },
+                    },
+                    charges: {
+                      where: { deletedAt: null, status: { not: 'CANCELLED' } },
+                    },
+                  },
                 },
               },
             })
             .then((rows) =>
               rows.map(({ students, ...course }) => ({
                 ...course,
+                activeStudents: students.filter(
+                  ({ enrollments }) =>
+                    !enrollments.some(({ courseId }) => courseId === course.id),
+                ).length,
                 roster: students,
               })),
             ),
@@ -125,7 +150,6 @@ export class CoursesService {
 
       return {
         ...course,
-        activeStudents: roster.length,
         expectedRevenue,
         collectedRevenue,
         overdueDebt,
@@ -182,6 +206,7 @@ export class CoursesService {
               where: {
                 tenantId: year.tenantId,
                 academicYearId: year.id,
+                status: EnrollmentStatus.ACTIVE,
                 student: { deletedAt: null },
               },
               orderBy: { student: { name: 'asc' } },
@@ -197,11 +222,11 @@ export class CoursesService {
           where: { id, deletedAt: null },
           include: {
             students: {
-              where: { deletedAt: null },
+              where: { deletedAt: null, ...notWithdrawnFrom(id) },
               orderBy: { name: 'asc' },
               include: {
                 ...studentRelations,
-                charges: { ...charges, where: { deletedAt: null } },
+                charges,
               },
             },
           },
@@ -252,14 +277,20 @@ export class CoursesService {
               where: {
                 tenantId: year.tenantId,
                 academicYearId: year.id,
+                status: EnrollmentStatus.ACTIVE,
                 student: { deletedAt: null },
               },
               select: { id: true },
             }
           : false,
-        students: !year && {
+        students: {
           where: { deletedAt: null, status: StudentStatus.ACTIVE },
-          select: { id: true },
+          select: {
+            enrollments: {
+              where: { status: EnrollmentStatus.INACTIVE },
+              select: { courseId: true },
+            },
+          },
         },
       },
     });
@@ -268,7 +299,12 @@ export class CoursesService {
       id: c.id,
       nombre: c.name,
       nivel: '—',
-      matriculaActual: (year ? c.enrollments : c.students).length,
+      matriculaActual: year
+        ? c.enrollments.length
+        : c.students.filter(
+            ({ enrollments }) =>
+              !enrollments.some(({ courseId }) => courseId === c.id),
+          ).length,
     }));
 
     return buildWorkbook(
