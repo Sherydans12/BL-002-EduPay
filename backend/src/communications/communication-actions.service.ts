@@ -179,13 +179,22 @@ export class CommunicationActionsService {
     let failed = 0;
     let skipped = 0;
 
-    for (const group of studentGroups) {
-      if (!group.guardianEmail || group.totalOverdueAmount <= 0) {
-        skipped += 1;
-        continue;
-      }
-
+    for (const { studentId } of studentGroups) {
       try {
+        // Earlier emails take time: read the debt again so a payment received
+        // meanwhile is not claimed.
+        const [group] = this.groupChargesByStudent(
+          await this.fetchOverdueCharges(
+            dto.courseId,
+            studentId,
+            dto.academicYearId,
+          ),
+        );
+        if (!group) {
+          skipped += 1;
+          continue;
+        }
+
         await this.mailService.sendConsolidatedReminder({
           to: group.guardianEmail,
           recipientName: group.guardianName,

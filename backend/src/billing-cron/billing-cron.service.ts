@@ -36,6 +36,7 @@ export class BillingCronService {
                 in: [ChargeStatus.PENDING, ChargeStatus.PARTIALLY_PAID],
               },
               dueDate: { lt: today },
+              paidAmount: { lt: this.prisma.charge.fields.amount },
               student: {
                 deletedAt: null,
                 guardian: { deletedAt: null },
@@ -53,10 +54,21 @@ export class BillingCronService {
           });
 
           for (const charge of overdueCharges) {
-            await this.prisma.charge.update({
-              where: { id: charge.id },
+            // Sending reminders takes time, so the charge may have been paid,
+            // cancelled or edited since it was read. Only an unchanged charge
+            // becomes overdue; one that still has debt is read again tomorrow.
+            const { count } = await this.prisma.charge.updateMany({
+              where: {
+                id: charge.id,
+                deletedAt: null,
+                status: charge.status,
+                amount: charge.amount,
+                paidAmount: charge.paidAmount,
+                dueDate: charge.dueDate,
+              },
               data: { status: ChargeStatus.OVERDUE },
             });
+            if (count === 0) continue;
             processed += 1;
 
             const recipientEmail = charge.student.guardian.email?.trim();
