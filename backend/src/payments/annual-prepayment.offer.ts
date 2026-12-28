@@ -1,0 +1,107 @@
+import { Logger } from '@nestjs/common';
+
+/**
+ * "Año completo por adelantado" (ADR-0034). The amounts are part of the code
+ * on purpose: nobody can send or configure a different discount.
+ */
+export const PREPAYMENT_TERMS = {
+  monthlyAmount: 240_000,
+  installments: 10,
+  discountPercent: 7,
+  enrollmentFeeAmount: 240_000,
+  /** March to December, due on the 5th. */
+  firstMonth: 3,
+  dueDay: 5,
+} as const;
+
+export type PrepaymentQuote = {
+  normalAnnualAmount: number;
+  discountAmount: number;
+  enrollmentFeeAmount: number;
+  /** Enrollment fee already paid, deducted from the total. */
+  enrollmentFeeCredited: number;
+  installmentAmount: number;
+  totalAmount: number;
+};
+
+/** What one student pays; `feePaid` when the enrollment fee is settled. */
+export function quotePrepayment(feePaid: boolean): PrepaymentQuote {
+  const { monthlyAmount, installments, discountPercent, enrollmentFeeAmount } =
+    PREPAYMENT_TERMS;
+  const normalAnnualAmount = monthlyAmount * installments;
+  const discountAmount = (normalAnnualAmount * discountPercent) / 100;
+  const enrollmentFeeCredited = feePaid ? enrollmentFeeAmount : 0;
+  const totalAmount =
+    normalAnnualAmount - discountAmount - enrollmentFeeCredited;
+  const installmentAmount = totalAmount / installments;
+  if (!Number.isInteger(discountAmount) || !Number.isInteger(installmentAmount))
+    throw new Error('The prepayment terms do not split into whole pesos.');
+  return {
+    normalAnnualAmount,
+    discountAmount,
+    enrollmentFeeAmount,
+    enrollmentFeeCredited,
+    installmentAmount,
+    totalAmount,
+  };
+}
+
+/** Due dates of the monthly charges of a school year, `YYYY-MM-DD`. */
+export function prepaymentDueDates(yearLabel: string): string[] {
+  const { installments, firstMonth, dueDay } = PREPAYMENT_TERMS;
+  return Array.from({ length: installments }, (_, index) =>
+    [
+      yearLabel,
+      String(firstMonth + index).padStart(2, '0'),
+      String(dueDay).padStart(2, '0'),
+    ].join('-'),
+  );
+}
+
+export type PrepaymentOffer = {
+  /** Academic year label, e.g. "2027". */
+  year: string;
+  /** Last payment date accepted, `YYYY-MM-DD`. */
+  deadline: string;
+  /** Exact name of the active monthly payment concept. */
+  concept: string;
+};
+
+const logger = new Logger('AnnualPrepaymentOffer');
+
+function isCivilDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+
+/**
+ * Offer of a school, from `ANNUAL_PREPAYMENT_OFFERS`. Without the variable, or
+ * with anything unexpected in it, the promotion stays off.
+ */
+export function prepaymentOffer(
+  tenantId: string,
+  raw = process.env.ANNUAL_PREPAYMENT_OFFERS,
+): PrepaymentOffer | null {
+  if (!raw?.trim()) return null;
+  try {
+    const offers = JSON.parse(raw) as Record<string, Partial<PrepaymentOffer>>;
+    if (!Object.hasOwn(offers, tenantId)) return null;
+    const { year, deadline, concept } = offers[tenantId];
+    if (
+      typeof year !== 'string' ||
+      !/^\d{4}$/.test(year) ||
+      typeof deadline !== 'string' ||
+      !isCivilDate(deadline) ||
+      typeof concept !== 'string' ||
+      !concept.trim()
+    )
+      throw new Error('invalid offer');
+    return { year, deadline, concept: concept.trim() };
+  } catch {
+    logger.error(
+      `ANNUAL_PREPAYMENT_OFFERS is invalid; the promotion is off for ${tenantId}.`,
+    );
+    return null;
+  }
+}

@@ -357,6 +357,8 @@ export interface Charge {
   amount: number;
   paidAmount: number;
   isEnrollmentFee?: boolean;
+  /** Cargo creado, cubierto o descontado por la promoción anual (ADR-0034). */
+  prepaymentId?: number | null;
   dueDate: string;
   status: ChargeStatus;
   notes?: string | null;
@@ -364,6 +366,35 @@ export interface Charge {
   createdAt: string;
   updatedAt: string;
   deletedAt?: string | null;
+}
+
+/** Montos de la promoción para un alumno; los calcula el servidor (ADR-0034). */
+export interface PrepaymentQuote {
+  normalAnnualAmount: number;
+  discountAmount: number;
+  enrollmentFeeAmount: number;
+  enrollmentFeeCredited: number;
+  installmentAmount: number;
+  totalAmount: number;
+}
+
+export interface PrepaymentOffer {
+  year: string;
+  deadline: string;
+  expired: boolean;
+  conceptName: string;
+  monthlyAmount: number;
+  installments: number;
+  discountPercent: number;
+}
+
+export interface PrepaymentPreview {
+  offer: PrepaymentOffer | null;
+  students: Array<{
+    studentId: number;
+    reason: string | null;
+    quote: PrepaymentQuote | null;
+  }>;
 }
 
 /** Retiro financiero de un alumno (ADR-0032). */
@@ -425,7 +456,7 @@ export interface RegisterWithdrawalInput {
 
 export interface Payment {
   id: number;
-  charge?: { enrollment: { academicYearId: number; course: Course; academicYear: { label: string } } } | null;
+  charge?: { isEnrollmentFee?: boolean; prepaymentId?: number | null; enrollment: { academicYearId: number; course: Course; academicYear: { label: string } } } | null;
   amount: number;
   method: string;
   paymentDate: string;
@@ -631,6 +662,23 @@ export interface StudentAccountStatement {
   charges: Charge[];
   payments: AccountStatementPayment[];
   logs: NotificationLog[];
+  /** Promociones anuales, incluidas las anuladas (ADR-0034). */
+  prepayments?: AnnualPrepayment[];
+}
+
+export interface AnnualPrepayment {
+  id: number;
+  monthlyAmount: number;
+  installments: number;
+  discountAmount: number;
+  enrollmentFeeAmount: number;
+  enrollmentFeeCredited: number;
+  paidAmount: number;
+  createdByName: string;
+  createdAt: string;
+  revokedByName: string | null;
+  revokedAt: string | null;
+  enrollment: { academicYear: { label: string } };
 }
 
 /** Serializa el payload de pago agrupado para POST /payments/batch (multipart). */
@@ -868,6 +916,34 @@ export const paymentsApi = {
       method: "POST",
       body: formData,
     }),
+  previewAnnualPrepayment: (academicYearId: number, studentIds: number[]) =>
+    request<PrepaymentPreview>(
+      `/payments/annual-prepayment/${academicYearId}?studentIds=${studentIds.join(",")}`,
+    ),
+  registerAnnualPrepayment: (data: {
+    academicYearId: number;
+    studentIds: number[];
+    expectedAmount: number;
+    method: PaymentMethod;
+    paymentDate: string;
+    boletaNumber?: string;
+    boleta?: File;
+  }) => {
+    const fd = new FormData();
+    fd.append("academicYearId", String(data.academicYearId));
+    fd.append("studentIds", JSON.stringify(data.studentIds));
+    fd.append("expectedAmount", String(data.expectedAmount));
+    fd.append("regularFeeConfirmed", "true");
+    fd.append("method", data.method);
+    fd.append("paymentDate", data.paymentDate);
+    if (data.boletaNumber?.trim())
+      fd.append("boletaNumber", data.boletaNumber.trim());
+    if (data.boleta) fd.append("boleta", data.boleta);
+    return request<PaymentGroup>("/payments/annual-prepayment", {
+      method: "POST",
+      body: fd,
+    });
+  },
   markChargePaid: (
     chargeId: number,
     data: { method?: PaymentMethod; paymentDate?: string; notes?: string },

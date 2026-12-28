@@ -4,6 +4,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { Response } from 'express';
+import { AnnualPrepaymentsService } from './annual-prepayments.service';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 
@@ -23,7 +24,10 @@ describe('PaymentsController', () => {
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PaymentsController],
-      providers: [{ provide: PaymentsService, useValue: paymentsService }],
+      providers: [
+        { provide: PaymentsService, useValue: paymentsService },
+        { provide: AnnualPrepaymentsService, useValue: {} },
+      ],
     }).compile();
 
     controller = module.get(PaymentsController);

@@ -10,6 +10,7 @@ import {
   ChargeStatus,
   FinancialSetupStatus,
   Prisma,
+  type AnnualPrepayment,
   type Charge,
   type NotificationLog,
   type Payment,
@@ -41,6 +42,23 @@ export interface StudentAccountStatement {
   >;
   payments: Array<Payment & { paymentGroup: PaymentGroup | null }>;
   logs: NotificationLog[];
+  /** Annual prepayments, voided ones included (ADR-0034). */
+  prepayments: Array<
+    Pick<
+      AnnualPrepayment,
+      | 'id'
+      | 'monthlyAmount'
+      | 'installments'
+      | 'discountAmount'
+      | 'enrollmentFeeAmount'
+      | 'enrollmentFeeCredited'
+      | 'paidAmount'
+      | 'createdByName'
+      | 'createdAt'
+      | 'revokedByName'
+      | 'revokedAt'
+    > & { enrollment: { academicYear: { label: string } } }
+  >;
 }
 
 function isEnrollmentConcept(name: string) {
@@ -387,7 +405,7 @@ export class ChargesService {
       select: {
         id: true,
         chargeId: true,
-        charge: { select: { enrollmentId: true } },
+        charge: { select: { enrollmentId: true, prepaymentId: true } },
       },
     });
 
@@ -407,6 +425,11 @@ export class ChargesService {
     ) {
       throw new BadRequestException(
         'Hay pagos asociados a una matrícula de otro año.',
+      );
+    }
+    if (payments.some(({ charge }) => charge && charge.prepaymentId !== null)) {
+      throw new BadRequestException(
+        'Los pagos de la promoción Año completo por adelantado no se pueden reasignar.',
       );
     }
     const touchedChargeIds = new Set<number>();
@@ -558,7 +581,7 @@ export class ChargesService {
               academicYearId,
             )
           ).id;
-    const [charges, payments, logs] = await Promise.all([
+    const [charges, payments, logs, prepayments] = await Promise.all([
       this.prisma.charge.findMany({
         where: {
           studentId,
@@ -606,6 +629,27 @@ export class ChargesService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: 5,
       }),
+      this.prisma.annualPrepayment.findMany({
+        where: {
+          studentId,
+          ...(enrollmentId !== undefined ? { enrollmentId } : {}),
+        },
+        select: {
+          id: true,
+          monthlyAmount: true,
+          installments: true,
+          discountAmount: true,
+          enrollmentFeeAmount: true,
+          enrollmentFeeCredited: true,
+          paidAmount: true,
+          createdByName: true,
+          createdAt: true,
+          revokedByName: true,
+          revokedAt: true,
+          enrollment: { select: { academicYear: { select: { label: true } } } },
+        },
+        orderBy: { id: 'desc' },
+      }),
     ]);
 
     const today = new Date();
@@ -645,6 +689,7 @@ export class ChargesService {
       charges,
       payments,
       logs,
+      prepayments,
     };
   }
 
@@ -682,8 +727,10 @@ export class ChargesService {
 
         const chargesToDelete = currentCharges.filter(
           // Cancelled charges are history: the plan editor never removes them.
+          // Neither does it touch an annual prepayment (ADR-0034).
           (charge) =>
             charge.status !== ChargeStatus.CANCELLED &&
+            charge.prepaymentId === null &&
             !payloadChargeIds.has(charge.id),
         );
 
@@ -727,6 +774,26 @@ export class ChargesService {
           throw new BadRequestException(
             'El plan admite un cargo de matrícula vigente.',
           );
+        const prepaidConcepts = new Set(
+          currentCharges
+            .filter(({ prepaymentId }) => prepaymentId !== null)
+            .map(({ conceptId }) => conceptId),
+        );
+        if (
+          prepaidConcepts.size > 0 &&
+          dto.charges.some(({ id, conceptId }) => {
+            const current = id ? currentChargesById.get(id) : undefined;
+            return (
+              (prepaidConcepts.has(conceptId) ||
+                enrollmentConcepts.has(conceptId)) &&
+              current?.status !== ChargeStatus.CANCELLED &&
+              !current?.prepaymentId
+            );
+          })
+        )
+          throw new BadRequestException(
+            'La promoción Año completo por adelantado ya cubre la matrícula y las mensualidades de este año.',
+          );
         const chargeIdsByPayloadIndex: number[] = [];
 
         for (const [index, payloadCharge] of dto.charges.entries()) {
@@ -756,7 +823,11 @@ export class ChargesService {
             );
           }
           // Left untouched and without an index, so no payment can target it.
-          if (currentCharge.status === ChargeStatus.CANCELLED) continue;
+          if (
+            currentCharge.status === ChargeStatus.CANCELLED ||
+            currentCharge.prepaymentId !== null
+          )
+            continue;
           if (
             currentCharge.isEnrollmentFee &&
             payloadCharge.conceptId !== currentCharge.conceptId

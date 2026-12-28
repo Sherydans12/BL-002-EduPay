@@ -20,6 +20,13 @@ import { subscribeToActiveTenant } from "@/lib/tenant-store";
 
 const YearContext = createContext<AcademicYear | undefined>(undefined);
 
+const YearCatalogContext = createContext<AcademicYear[] | undefined>(undefined);
+
+/** Todos los años del colegio; `undefined` si no hay un colegio seleccionado. */
+export function useAcademicYears() {
+  return useContext(YearCatalogContext);
+}
+
 export function useSelectedAcademicYear() {
   return useContext(YearContext);
 }
@@ -193,7 +200,9 @@ function AcademicYearWorkspace({
         )}
       </header>
       {(storageKey === null || catalog) && (
-        <div key={yearId ?? "unselected"}>{children}</div>
+        <YearCatalogContext.Provider value={catalog}>
+          <div key={yearId ?? "unselected"}>{children}</div>
+        </YearCatalogContext.Provider>
       )}
     </YearContext.Provider>
   );

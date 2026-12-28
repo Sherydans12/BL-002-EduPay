@@ -13,6 +13,8 @@ import {
   Res,
   StreamableFile,
   UseGuards,
+  ParseArrayPipe,
+  Req,
 } from '@nestjs/common';
 import { createReadStream } from 'node:fs';
 import type { Response } from 'express';
@@ -26,7 +28,9 @@ import {
   ApiQuery,
 } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { AnnualPrepaymentsService } from './annual-prepayments.service';
 import { PaymentsService, ResolvedBoletaDownload } from './payments.service';
+import { RegisterAnnualPrepaymentDto } from './dto/register-annual-prepayment.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { CreatePaymentBatchDto } from './dto/create-payment-batch.dto';
 import { FilterPaymentsDto } from './dto/filter-payments.dto';
@@ -43,7 +47,10 @@ import { SkipTransform } from '../common/decorators/skip-transform.decorator';
 @Controller(['payments', 'v1/payments'])
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class PaymentsController {
-  constructor(private readonly paymentsService: PaymentsService) {}
+  constructor(
+    private readonly paymentsService: PaymentsService,
+    private readonly prepaymentsService: AnnualPrepaymentsService,
+  ) {}
 
   @Post()
   @RequirePermissions('create:payment')
@@ -196,6 +203,44 @@ export class PaymentsController {
   ) {
     const fileUrl = file ? `/uploads/${file.filename}` : undefined;
     return this.paymentsService.createBatch(dto, fileUrl);
+  }
+
+  @Get('annual-prepayment/:academicYearId')
+  @RequirePermissions('manage:payments')
+  @ApiOperation({
+    summary: 'Promoción Año completo por adelantado: términos y elegibilidad',
+    description:
+      'Devuelve `offer: null` si el colegio no tiene la promoción habilitada para ese año.',
+  })
+  previewAnnualPrepayment(
+    @Param('academicYearId', ParseIntPipe) academicYearId: number,
+    @Query('studentIds', new ParseArrayPipe({ items: Number }))
+    studentIds: number[],
+  ) {
+    return this.prepaymentsService.preview(academicYearId, studentIds);
+  }
+
+  @Post('annual-prepayment')
+  @RequirePermissions('manage:payments')
+  @ApiOperation({
+    summary: 'Registrar la promoción Año completo por adelantado',
+    description:
+      'El servidor calcula los montos. `expectedAmount` solo confirma el total visto en pantalla.',
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiResponse({ status: 201, description: 'Promoción y pago registrados' })
+  @ApiResponse({
+    status: 409,
+    description: 'Promoción cerrada, alumno no elegible o total distinto',
+  })
+  @UseInterceptors(FileInterceptor('boleta', multerConfig))
+  registerAnnualPrepayment(
+    @Body() dto: RegisterAnnualPrepaymentDto,
+    @Req() req: { user: { id: string; name: string } },
+    @UploadedFile() file?: Express.Multer.File,
+  ) {
+    const fileUrl = file ? `/uploads/${file.filename}` : undefined;
+    return this.prepaymentsService.register(dto, req.user, fileUrl);
   }
 
   @Post('charges/:chargeId/mark-paid')
@@ -400,8 +445,11 @@ export class PaymentsController {
   })
   @ApiResponse({ status: 200, description: 'Transacción anulada' })
   @ApiResponse({ status: 404, description: 'Transacción no encontrada' })
-  removeGroup(@Param('id', ParseIntPipe) id: number) {
-    return this.paymentsService.removeGroup(id);
+  removeGroup(
+    @Param('id', ParseIntPipe) id: number,
+    @Req() req: { user: { id: string; name: string } },
+  ) {
+    return this.paymentsService.removeGroup(id, req.user);
   }
 
   @Get()

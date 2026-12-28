@@ -126,6 +126,7 @@ export class AnalyticsService {
           studentId: true,
           concept: { select: { name: true } },
           isEnrollmentFee: true,
+          prepaymentId: true,
         },
       }),
       this.prisma.payment.findMany({
@@ -225,7 +226,7 @@ export class AnalyticsService {
     // Métricas específicas de Matrícula
     const matriculaStudentMap = new Map<
       number,
-      { expected: number; paid: number }
+      { expected: number; paid: number; covered: boolean }
     >();
 
     // Métricas específicas de Mensualidades
@@ -252,9 +253,12 @@ export class AnalyticsService {
         const current = matriculaStudentMap.get(charge.studentId) || {
           expected: 0,
           paid: 0,
+          covered: false,
         };
         current.expected += charge.amount;
         current.paid += charge.paidAmount;
+        // Covered by the annual prepayment: settled with amount 0 (ADR-0034).
+        current.covered ||= charge.prepaymentId !== null;
         matriculaStudentMap.set(charge.studentId, current);
       } else {
         monthlyExpected += charge.amount;
@@ -274,7 +278,7 @@ export class AnalyticsService {
     for (const [, val] of matriculaStudentMap) {
       matriculaTotalExpected += val.expected;
       matriculaTotalCollected += val.paid;
-      if (val.paid >= val.expected && val.expected > 0) {
+      if (val.paid >= val.expected && (val.expected > 0 || val.covered)) {
         matriculaPaidStudentsCount++;
       } else {
         matriculaPendingStudentsCount++;

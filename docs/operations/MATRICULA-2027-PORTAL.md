@@ -8,6 +8,8 @@
 4. **Apertura del 1 de diciembre.** Ejecuta **Emitir cargos** en la ventana acordada. Una vez emitidos, el portal los puede ofrecer de inmediato. Habilitar la cobranza no requiere activar 2027 en Académico. Cambiar el padrón después de emitir requiere revisar en Pagos los cargos y pagos asociados antes de corregir la matrícula.
 5. **Portal.** Un apoderado con cargos vigentes puede seleccionar **2027** en su estado de cuenta y pagar el concepto de matrícula. Los cargos de 2026 quedan accesibles en su año. Comprueba la primera familia y el primer flujo de pago con un caso controlado antes de comunicar disponibilidad.
 
+Los pagos recibidos en el colegio se registran con el [cobro rápido de matrícula](COBRO-RAPIDO-DE-MATRICULA.md).
+
 ## Contratos y fuente de verdad
 
 - **Académico → BL-002.** El outbox envía la proyección v2 de la matrícula futura. La escritura proyecta el año, curso, alumno y matrícula. El año puede estar en borrador. El apoderado y la cobranza se gestionan en BL-002.

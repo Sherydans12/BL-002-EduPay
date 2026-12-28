@@ -72,6 +72,20 @@ Variables por defecto (sobreescribibles):
 
 El archivo `test/global-setup.ts` ejecuta `prisma migrate deploy` antes de los e2e.
 
+### Backend — promoción anual (ADR-0034)
+
+`test/annual-prepayment.e2e-spec.ts` cubre montos exactos, matrícula ya pagada,
+hermanos, boleta, oferta apagada o vencida, alumnos no elegibles, dos cajas a la
+vez, Webpay simultáneo, anulación, editor del plan, retiro, Académico, Dirección,
+Portal, reportes, permisos y otro colegio. Los términos y la variable se prueban
+en `src/payments/annual-prepayment.offer.spec.ts`.
+
+### Backend — cobro de matrícula (ADR-0033)
+
+`test/enrollment-fee-payments.e2e-spec.ts` cubre el cobro de matrícula: montos,
+permiso, otro colegio, boleta pendiente y cobros simultáneos en caja y Webpay
+([ADR-0033](../backend/docs/decisions/ADR-0033-single-payment-per-charge.md)).
+
 ### Backend — namespace ejecutivo (ADR-0031)
 
 `test/executive.e2e-spec.ts` valida `/api/integrations/executive/v1/*` con un

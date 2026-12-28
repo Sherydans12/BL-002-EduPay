@@ -81,6 +81,7 @@ import {
   NativeSelectField,
 } from "@/components/ui/dropdown-chevron";
 import { formatPaymentDate } from "@/lib/format-payment-date";
+import { isPrepaymentGroup, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import { ConfirmActionModal } from "@/components/ui/confirm-action-modal";
 import { PendingBoletasTable } from "@/components/pending-boletas-table";
@@ -1491,7 +1492,11 @@ export default function PagosMasterPage() {
         open={!!voidingGroup}
         onOpenChange={(open) => !open && setVoidingGroup(null)}
         title="¿Estás seguro de anular esta transacción?"
-        description="Esta acción marcará los pagos como anulados y descontará el monto de los reportes contables. No se puede deshacer."
+        description={
+          voidingGroup && isPrepaymentGroup(voidingGroup)
+            ? `Es el pago de la promoción ${PREPAYMENT_NAME}. Se anulará para todos sus alumnos: se quitan las mensualidades creadas y la matrícula que quedó sin costo vuelve a estar por pagar. No se puede deshacer.`
+            : "Esta acción marcará los pagos como anulados y descontará el monto de los reportes contables. No se puede deshacer."
+        }
         variant="destructive"
         onConfirm={confirmVoidGroup}
         confirmLabel="Sí, anular transacción"
