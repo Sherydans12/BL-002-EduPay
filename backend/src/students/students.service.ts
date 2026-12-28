@@ -10,7 +10,7 @@ import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
 import { ReviewStudentNameDto } from './dto/review-student-name.dto';
 import { validateNameTokenPreservation } from './student-name-validation.util';
-import { Prisma, StudentStatus } from '@prisma/client';
+import { EnrollmentStatus, Prisma, StudentStatus } from '@prisma/client';
 import { buildWorkbook } from '../common/excel/excel.helper';
 import { buildStudentSearchWhere } from '../common/search/flexible-search';
 import { AcademicYearsService } from '../academic-years/academic-years.service';
@@ -21,6 +21,19 @@ const STUDENT_STATUS_LABELS: Record<StudentStatus, string> = {
   INACTIVE: 'Inactivo',
   GRADUATED: 'Egresado',
 };
+
+/**
+ * Withdrawn when no enrollment in scope is active: the ones of the requested
+ * year, or all of them. `Student.status` does not follow the enrollment.
+ */
+const enrollmentStatusOf = (
+  enrollments: { status: EnrollmentStatus }[],
+): EnrollmentStatus | undefined =>
+  enrollments.length === 0
+    ? undefined
+    : enrollments.some(({ status }) => status === EnrollmentStatus.ACTIVE)
+      ? EnrollmentStatus.ACTIVE
+      : EnrollmentStatus.INACTIVE;
 
 const RELATED_RECORD_NOT_FOUND =
   'Registro relacionado no encontrado o pertenece a otro colegio';
@@ -138,6 +151,7 @@ export class StudentsService {
     status?: StudentStatus,
     guardianId?: number,
     academicYearId?: number,
+    enrollmentStatus?: EnrollmentStatus,
   ) {
     const skip = (page - 1) * limit;
     const year =
@@ -155,10 +169,27 @@ export class StudentsService {
       deletedAt: null,
       ...(year ? { tenantId: year.tenantId } : {}),
       ...(yearEnrollment
-        ? { enrollments: { some: yearEnrollment } }
-        : courseId
-          ? { courseId }
-          : {}),
+        ? {
+            enrollments: {
+              some: {
+                ...yearEnrollment,
+                ...(enrollmentStatus ? { status: enrollmentStatus } : {}),
+              },
+            },
+          }
+        : {
+            ...(courseId ? { courseId } : {}),
+            ...(enrollmentStatus === EnrollmentStatus.ACTIVE
+              ? { enrollments: { some: { status: EnrollmentStatus.ACTIVE } } }
+              : enrollmentStatus === EnrollmentStatus.INACTIVE
+                ? {
+                    enrollments: {
+                      some: {},
+                      none: { status: EnrollmentStatus.ACTIVE },
+                    },
+                  }
+                : {}),
+          }),
       ...(guardianId ? { guardianId } : {}),
       ...(status ? { status } : {}),
       ...(buildStudentSearchWhere(search) ?? {}),
@@ -210,7 +241,20 @@ export class StudentsService {
               },
             },
           })
-        : this.prisma.student.findMany({ ...pageQuery, include: related }),
+        : this.prisma.student
+            .findMany({
+              ...pageQuery,
+              include: {
+                ...related,
+                enrollments: { select: { status: true } },
+              },
+            })
+            .then((rows) =>
+              rows.map(({ enrollments, ...student }) => ({
+                ...student,
+                enrollmentStatus: enrollmentStatusOf(enrollments ?? []),
+              })),
+            ),
       this.prisma.student.count({ where }),
     ]);
 
@@ -399,27 +443,40 @@ export class StudentsService {
               guardian: true,
               enrollments: {
                 where: enrollmentWhere,
-                select: { course: { select: { name: true } } },
+                select: { status: true, course: { select: { name: true } } },
               },
             },
           })
         ).map(({ enrollments, ...student }) => ({
           ...student,
           courseName: enrollments[0]?.course.name,
+          enrollmentStatus: enrollmentStatusOf(enrollments),
         }))
       : (
           await this.prisma.student.findMany({
             ...query,
-            include: { course: true, guardian: true },
+            include: {
+              course: true,
+              guardian: true,
+              enrollments: { select: { status: true } },
+            },
           })
-        ).map((student) => ({ ...student, courseName: student.course.name }));
+        ).map(({ enrollments, ...student }) => ({
+          ...student,
+          courseName: student.course.name,
+          enrollmentStatus: enrollmentStatusOf(enrollments),
+        }));
 
     const rows = data.map((s) => ({
       id: s.id,
       rut: s.rut,
       nombre: s.name,
       curso: s.courseName ?? '—',
-      estado: STUDENT_STATUS_LABELS[s.status],
+      estado:
+        s.status === StudentStatus.ACTIVE &&
+        s.enrollmentStatus === EnrollmentStatus.INACTIVE
+          ? 'Retirado'
+          : STUDENT_STATUS_LABELS[s.status],
       apoderado: s.guardian?.name ?? 'Sin Apoderado',
     }));
 

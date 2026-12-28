@@ -33,7 +33,7 @@ export class PaymentConceptsService {
       where: { deletedAt: null },
       include: {
         charges: {
-          where: { deletedAt: null },
+          where: { deletedAt: null, status: { not: 'CANCELLED' } },
           select: { amount: true, paidAmount: true },
         },
       },

@@ -66,6 +66,24 @@ const STATUS_BADGE_VARIANT: Record<
   GRADUATED: "secondary",
 };
 
+/** El filtro de la pantalla separa a los retirados de los activos. */
+const STATUS_FILTERS = {
+  ACTIVE: { status: "ACTIVE", enrollmentStatus: "ACTIVE" },
+  WITHDRAWN: { status: "ACTIVE", enrollmentStatus: "INACTIVE" },
+  INACTIVE: { status: "INACTIVE" },
+  GRADUATED: { status: "GRADUATED" },
+} as const;
+
+type StatusFilter = "" | keyof typeof STATUS_FILTERS;
+
+/** La ficha sigue «Activa» tras un retiro: lo que cambia es la matrícula. */
+function isWithdrawn(student: Student): boolean {
+  return (
+    (student.status ?? "ACTIVE") === "ACTIVE" &&
+    student.enrollmentStatus === "INACTIVE"
+  );
+}
+
 function needsGuardianAlert(student: Student): boolean {
   if (!student.guardian) return true;
   return student.guardian.name.includes("Apoderado de");
@@ -78,7 +96,7 @@ export default function StudentsPage() {
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [courseFilter, setCourseFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const prevDebouncedSearch = useRef<string | null>(null);
@@ -114,7 +132,7 @@ export default function StudentsPage() {
     try {
       const res = await studentsApi.getAll({
         courseId: courseFilter ? Number(courseFilter) : undefined,
-        status: (statusFilter as StudentStatus) || undefined,
+        ...(statusFilter ? STATUS_FILTERS[statusFilter] : {}),
         page,
         limit: pageSize,
         search: debouncedSearch || undefined,
@@ -214,7 +232,10 @@ export default function StudentsPage() {
 
   // Quick stats
   const activeCount = useMemo(
-    () => students.filter((s) => s.status === "ACTIVE" || !s.status).length,
+    () =>
+      students.filter(
+        (s) => (s.status ?? "ACTIVE") === "ACTIVE" && !isWithdrawn(s),
+      ).length,
     [students],
   );
   const setupOkCount = useMemo(
@@ -375,11 +396,12 @@ export default function StudentsPage() {
             <NativeSelectField>
               <select
                 value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
+                onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
                 className="h-10 w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-xs text-white outline-none"
               >
                 <option value="">Todos los estados</option>
                 <option value="ACTIVE">Activos</option>
+                <option value="WITHDRAWN">Retirados</option>
                 <option value="INACTIVE">Inactivos</option>
                 <option value="GRADUATED">Egresados</option>
               </select>
@@ -502,11 +524,15 @@ export default function StudentsPage() {
                         <td className="px-6 py-4 text-center whitespace-nowrap">
                           <Badge
                             variant={
-                              STATUS_BADGE_VARIANT[s.status ?? "ACTIVE"]
+                              isWithdrawn(s)
+                                ? "secondary"
+                                : STATUS_BADGE_VARIANT[s.status ?? "ACTIVE"]
                             }
                             className="text-[10px]"
                           >
-                            {STATUS_LABELS[s.status ?? "ACTIVE"]}
+                            {isWithdrawn(s)
+                              ? "Retirado"
+                              : STATUS_LABELS[s.status ?? "ACTIVE"]}
                           </Badge>
                         </td>
 

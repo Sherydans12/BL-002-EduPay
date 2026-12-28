@@ -3,8 +3,12 @@ import * as ExcelJS from 'exceljs';
 import request from 'supertest';
 import { App } from 'supertest/types';
 
+import { tenantContext } from '../src/core/tenant/tenant.context';
 import { AuthService } from '../src/auth/auth.service';
+import { AnalyticsService } from '../src/analytics/analytics.service';
+import { PaymentConceptsService } from '../src/payment-concepts/payment-concepts.service';
 import { PrismaService } from '../src/prisma/prisma.service';
+import { ReportsService } from '../src/reports/reports.service';
 import { createE2eApp } from './helpers/create-e2e-app';
 import { seedE2eDatabase, type E2eSeedContext } from './helpers/seed-e2e-db';
 
@@ -256,7 +260,7 @@ describe('Student withdrawals (e2e)', () => {
       };
     };
     const queries = ['', `?academicYearId=${academicYearId}`];
-    const active = await Promise.all(queries.map(read));
+    const active = [await read(queries[0]), await read(queries[1])];
     try {
       await prisma.enrollment.update({
         where: { id: enrollmentId },
@@ -284,6 +288,99 @@ describe('Student withdrawals (e2e)', () => {
         data: { status: 'ACTIVE' },
       });
     }
+  });
+
+  it('tells withdrawn students apart from active ones in the student list', async () => {
+    const { academicYearId } = await prisma.enrollment.findUniqueOrThrow({
+      where: { id: enrollmentId },
+    });
+    const list = async (query: string) => {
+      const response = await request(app.getHttpServer())
+        .get(`/api/students?limit=100${query}`)
+        .set(auth())
+        .expect(200);
+      return (
+        response.body.data as { id: number; enrollmentStatus?: string }[]
+      ).find(({ id }) => id === ctx.studentId)?.enrollmentStatus;
+    };
+    await request(app.getHttpServer())
+      .get('/api/students?enrollmentStatus=OTRO')
+      .set(auth())
+      .expect(400);
+    try {
+      for (const [own, other] of [
+        ['ACTIVE', 'INACTIVE'],
+        ['INACTIVE', 'ACTIVE'],
+      ] as const) {
+        await prisma.enrollment.update({
+          where: { id: enrollmentId },
+          data: { status: own },
+        });
+        for (const year of ['', `&academicYearId=${academicYearId}`]) {
+          expect(await list(year)).toBe(own);
+          expect(await list(`${year}&enrollmentStatus=${own}`)).toBe(own);
+          expect(
+            await list(`${year}&enrollmentStatus=${other}`),
+          ).toBeUndefined();
+        }
+      }
+      const file = await request(app.getHttpServer())
+        .get('/api/students/export')
+        .set(auth())
+        .buffer(true)
+        .parse((res, done) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('end', () => done(null, Buffer.concat(chunks)));
+        })
+        .expect(200);
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(file.body);
+      const sheet = workbook.worksheets[0];
+      const row = sheet
+        .getRows(1, sheet.rowCount)!
+        .find((item) => item.getCell(1).value === ctx.studentId);
+      expect(row?.getCell(5).value).toBe('Retirado');
+    } finally {
+      await prisma.enrollment.update({
+        where: { id: enrollmentId },
+        data: { status: 'ACTIVE' },
+      });
+    }
+  });
+
+  it('leaves cancelled charges out of totals with and without a year', async () => {
+    const { academicYearId } = await prisma.enrollment.findUniqueOrThrow({
+      where: { id: enrollmentId },
+    });
+    const reports = app.get(ReportsService);
+    const analytics = app.get(AnalyticsService);
+    const concepts = app.get(PaymentConceptsService);
+    const read = (yearId?: number) =>
+      tenantContext.run({ tenantId } as never, () => totals(yearId));
+    const totals = async (yearId?: number) => {
+      const matrix = await reports.getSchoolFeeMatrix(
+        2026,
+        undefined,
+        undefined,
+        undefined,
+        yearId,
+      );
+      const home = await analytics.getFinancialDashboard(yearId);
+      return {
+        invoiced: matrix.totalInvoiced,
+        pending: matrix.totalPending,
+        late: matrix.totalMorosos,
+        expected: home.totalExpectedRevenue,
+        overdue: home.totalOverdueDebt,
+        lateStudents: home.alumnosMorososCount,
+        courses: home.topCourses,
+        concepts: await concepts.findAll(),
+      };
+    };
+    const before = [await read(), await read(academicYearId)];
+    await charge({ amount: 5000, status: 'CANCELLED' });
+    expect([await read(), await read(academicYearId)]).toEqual(before);
   });
 
   it('requires a session, the payments permission and the student’s own school', async () => {

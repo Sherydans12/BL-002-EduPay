@@ -9,4 +9,6 @@ Registra primero el retiro en Pagos. La baja en Académico no anula cuotas: sigu
 
 Con la baja, el alumno sale del curso de ese año en Pagos. Lo que ya pagó se conserva en su ficha, en los montos del curso y en el Panel de Dirección. Da de baja cada año que corresponda: son matrículas separadas.
 
+Para encontrar a los retirados, usa **Alumnos → Todos los estados → Retirados** con el año que quieras revisar.
+
 Los pagos y boletas nunca cambian con un retiro. Una devolución se gestiona aparte. [Decisión técnica](../../backend/docs/decisions/ADR-0032-student-withdrawal.md)

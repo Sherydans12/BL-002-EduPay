@@ -8,6 +8,7 @@ import {
   Param,
   Query,
   Req,
+  ParseEnumPipe,
   ParseIntPipe,
   DefaultValuePipe,
   Res,
@@ -22,6 +23,7 @@ import {
   ApiParam,
   ApiQuery,
 } from '@nestjs/swagger';
+import { EnrollmentStatus } from '@prisma/client';
 import { StudentsService } from './students.service';
 import { CreateStudentDto } from './dto/create-student.dto';
 import { UpdateStudentDto } from './dto/update-student.dto';
@@ -141,7 +143,14 @@ export class StudentsController {
     name: 'status',
     required: false,
     enum: ['ACTIVE', 'INACTIVE', 'GRADUATED'],
-    description: 'Filtrar por estado de matrícula',
+    description: 'Filtrar por estado de la ficha del alumno',
+  })
+  @ApiQuery({
+    name: 'enrollmentStatus',
+    required: false,
+    enum: EnrollmentStatus,
+    description:
+      'Filtrar por matrícula activa o de baja en el año indicado; sin año, INACTIVE son quienes no tienen ninguna activa',
   })
   @ApiQuery({
     name: 'search',
@@ -170,6 +179,11 @@ export class StudentsController {
     @Query('guardianId') guardianId?: string,
     @Query('academicYearId', new ParseIntPipe({ optional: true }))
     academicYearId?: number,
+    @Query(
+      'enrollmentStatus',
+      new ParseEnumPipe(EnrollmentStatus, { optional: true }),
+    )
+    enrollmentStatus?: EnrollmentStatus,
   ) {
     assertPageLimit(page, limit);
     if (academicYearId !== undefined && academicYearId < 1) {
@@ -198,6 +212,7 @@ export class StudentsController {
       parsedStatus,
       parsedGuardianId,
       academicYearId,
+      enrollmentStatus,
     );
   }
 

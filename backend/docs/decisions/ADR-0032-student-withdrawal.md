@@ -23,7 +23,9 @@ Ambos exigen un colegio en el contexto y solo ven a sus alumnos.
 
 - Los cursos de Pagos (listado, detalle y exportación) cuentan y muestran solo matrículas `ACTIVE`. `Student.courseId` sigue apuntando al último curso, por lo que no basta para saber quién está matriculado.
 - El dinero recibido se conserva en los montos del curso y en el Panel de Dirección ([ADR-0031](ADR-0031-executive-read-namespace.md), decisión 12).
-- El alumno sigue disponible en **Alumnos**, con su ficha, pagos y boletas.
+- El alumno sigue disponible en **Alumnos**, con su ficha, pagos y boletas. Aparece como **Retirado** y se puede filtrar. El estado sale de la matrícula del año seleccionado; sin año, es retirado quien no tiene ninguna matrícula activa. `Student.status` no cambia con la baja.
+- `GET /api/students` devuelve `enrollmentStatus` y acepta ese mismo filtro (`ACTIVE` o `INACTIVE`).
+- Una cuota `CANCELLED` no suma en Inicio, en la matriz de Reportes ni en Conceptos de pago, con o sin año seleccionado.
 
 ## Publicación
 

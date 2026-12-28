@@ -73,7 +73,10 @@ export class AnalyticsService {
                 tenantId: year.tenantId,
                 enrollments: { some: { ...enrollmentWhere, status: 'ACTIVE' } },
               }
-            : { status: 'ACTIVE' }),
+            : {
+                status: 'ACTIVE',
+                enrollments: { some: { status: 'ACTIVE' } },
+              }),
         },
       }),
       this.prisma.course.count({
@@ -106,10 +109,10 @@ export class AnalyticsService {
       this.prisma.charge.findMany({
         where: {
           deletedAt: null,
+          status: { not: ChargeStatus.CANCELLED },
           ...(year
             ? {
                 tenantId: year.tenantId,
-                status: { not: ChargeStatus.CANCELLED },
                 enrollment: {
                   tenantId: year.tenantId,
                   academicYearId: year.id,
@@ -203,9 +206,15 @@ export class AnalyticsService {
               students: {
                 where: { deletedAt: null },
                 select: {
-                  id: true,
+                  enrollments: {
+                    where: { status: 'INACTIVE' },
+                    select: { courseId: true },
+                  },
                   charges: {
-                    where: { deletedAt: null },
+                    where: {
+                      deletedAt: null,
+                      status: { not: ChargeStatus.CANCELLED },
+                    },
                     select: {
                       amount: true,
                       paidAmount: true,
@@ -373,7 +382,10 @@ export class AnalyticsService {
           totalStudents:
             'enrollments' in c
               ? c.enrollments.filter(({ status }) => status === 'ACTIVE').length
-              : roster.length,
+              : c.students.filter(
+                  ({ enrollments }) =>
+                    !enrollments.some(({ courseId }) => courseId === c.id),
+                ).length,
           expectedRevenue: expected,
           collectedRevenue: collected,
           overdueDebt: overdue,
