@@ -64,6 +64,7 @@ import {
 import { StudentChargesCard } from "./StudentChargesCard";
 import { PaymentMethodDetails } from "./PaymentMethodDetails";
 import { PaymentReceiptModal, type ReceiptData } from "./PaymentReceiptModal";
+import { PaymentModeNav } from "./PaymentModeNav";
 
 const inputBase =
   "w-full px-3.5 py-2.5 rounded-xl bg-[var(--color-bg)] border text-white focus:ring-1 outline-none transition-all text-sm";
@@ -811,6 +812,8 @@ export default function NewPaymentPage() {
           </span>
         </div>
       </div>
+
+      <PaymentModeNav current="general" />
 
       {/* Buscador Universal Rápido */}
       <div className="glass rounded-2xl p-4 sm:p-5 border border-[var(--color-border)] shadow-md">

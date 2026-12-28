@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ChargeStatus, PaymentSource, Prisma } from '@prisma/client';
+import { lockCharges } from '../charges/charge-lock';
 import { stripRut } from '../common/rut/rut.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { SyncPortalPaymentDto } from './dto/sync-portal-payment.dto';
@@ -245,6 +246,7 @@ export class PortalService {
 
     try {
       confirmation = await this.prisma.$transaction(async (tx) => {
+        await lockCharges(tx, dto.chargeIds);
         const previousGroup = await tx.paymentGroup.findFirst({
           where: { tenantId, buyOrder },
           include: {

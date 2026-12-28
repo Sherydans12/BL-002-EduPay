@@ -10,6 +10,7 @@ import { PortalService } from './portal.service';
 
 describe('PortalService', () => {
   const tx = {
+    $queryRaw: jest.fn(),
     paymentGroup: {
       findFirst: jest.fn(),
       create: jest.fn(),

@@ -27,8 +27,13 @@ export function academicYearSelectionKey(
     : null;
 }
 
+/** Permiso informado por la sesión. El BACK vuelve a comprobarlo siempre. */
+export function sessionHasPermission(action: string) {
+  return academicYearUser()?.permissions?.includes(action) ?? false;
+}
+
 export function canSyncAcademicYears() {
-  return academicYearUser()?.permissions?.includes("manage:courses") ?? false;
+  return sessionHasPermission("manage:courses");
 }
 
 const selections = new Map<string, number | undefined>();
