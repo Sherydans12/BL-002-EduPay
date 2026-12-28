@@ -7,9 +7,12 @@ import {
   Post,
   Put,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { ChargesService } from './charges.service';
+import { StudentWithdrawalsService } from './student-withdrawals.service';
+import { RegisterWithdrawalDto } from './dto/register-withdrawal.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
 import { RequirePermissions } from '../auth/decorators/require-permissions.decorator';
@@ -22,7 +25,29 @@ import {
 
 @Controller('charges')
 export class ChargesController {
-  constructor(private readonly chargesService: ChargesService) {}
+  constructor(
+    private readonly chargesService: ChargesService,
+    private readonly withdrawalsService: StudentWithdrawalsService,
+  ) {}
+
+  /** ADR-0032: what a withdrawal would cancel, and the ones registered. */
+  @Get('withdrawals/:studentId')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  withdrawalOverview(@Param('studentId', ParseIntPipe) studentId: number) {
+    return this.withdrawalsService.overview(studentId);
+  }
+
+  @Post('withdrawals/:studentId')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  registerWithdrawal(
+    @Param('studentId', ParseIntPipe) studentId: number,
+    @Body() dto: RegisterWithdrawalDto,
+    @Req() req: { user: { id: string; name: string } },
+  ) {
+    return this.withdrawalsService.register(studentId, dto, req.user);
+  }
 
   @Get('enrollment-fees/draft/:academicYearId')
   @UseGuards(JwtAuthGuard, PermissionsGuard)

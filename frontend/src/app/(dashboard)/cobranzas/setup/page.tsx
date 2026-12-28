@@ -329,7 +329,8 @@ export default function FinancialSetupRadarPage() {
       setConcepts(allConcepts);
 
       if (isConfigured) {
-        const planRows = planRes.map((charge) => ({
+        // Las anuladas son historial: no se editan ni reciben pagos.
+        const planRows = planRes.filter(({ status }) => status !== "CANCELLED").map((charge) => ({
           id: charge.id,
           conceptId: charge.conceptId,
           amount: charge.amount,
@@ -394,7 +395,7 @@ export default function FinancialSetupRadarPage() {
     setPaymentHistory(relevantPayments);
     setConcepts([...activeConcepts, ...planConcepts]);
     reset({
-      charges: planRes.map((charge) => ({
+      charges: planRes.filter(({ status }) => status !== "CANCELLED").map((charge) => ({
         id: charge.id,
         conceptId: charge.conceptId,
         amount: charge.amount,

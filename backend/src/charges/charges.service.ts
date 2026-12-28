@@ -333,7 +333,7 @@ export class ChargesService {
 
     const charges = await tx.charge.findMany({
       where: { id: { in: uniqueChargeIds }, deletedAt: null },
-      select: { id: true, amount: true },
+      select: { id: true, amount: true, status: true },
     });
 
     for (const charge of charges) {
@@ -351,7 +351,11 @@ export class ChargesService {
         where: { id: charge.id },
         data: {
           paidAmount,
-          status: this.resolveStatusFromPaidAmount(charge.amount, paidAmount),
+          // A cancelled charge never becomes debt again (ADR-0032).
+          status:
+            charge.status === ChargeStatus.CANCELLED
+              ? ChargeStatus.CANCELLED
+              : this.resolveStatusFromPaidAmount(charge.amount, paidAmount),
         },
       });
     }
@@ -677,7 +681,10 @@ export class ChargesService {
         );
 
         const chargesToDelete = currentCharges.filter(
-          (charge) => !payloadChargeIds.has(charge.id),
+          // Cancelled charges are history: the plan editor never removes them.
+          (charge) =>
+            charge.status !== ChargeStatus.CANCELLED &&
+            !payloadChargeIds.has(charge.id),
         );
 
         if (
@@ -748,6 +755,8 @@ export class ChargesService {
               `Charge #${payloadCharge.id} no pertenece al alumno o fue eliminada`,
             );
           }
+          // Left untouched and without an index, so no payment can target it.
+          if (currentCharge.status === ChargeStatus.CANCELLED) continue;
           if (
             currentCharge.isEnrollmentFee &&
             payloadCharge.conceptId !== currentCharge.conceptId

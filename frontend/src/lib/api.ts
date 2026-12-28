@@ -366,6 +366,63 @@ export interface Charge {
   deletedAt?: string | null;
 }
 
+/** Retiro financiero de un alumno (ADR-0032). */
+export interface WithdrawalCharge {
+  id: number;
+  conceptName: string;
+  academicYearLabel: string;
+  dueDate: string;
+  amount: number;
+  paidAmount: number;
+  balance: number;
+  isEnrollmentFee: boolean;
+  cancellable: boolean;
+}
+
+export interface StudentWithdrawal {
+  id: number;
+  withdrawalDate: string;
+  reason: string;
+  cancelledAmount: number;
+  items: Array<{
+    chargeId: number;
+    conceptName: string;
+    academicYearLabel: string;
+    dueDate: string;
+    amount: number;
+    paidAmount: number;
+    cancelledAmount: number;
+  }>;
+  createdByName: string;
+  createdAt: string;
+}
+
+export interface WithdrawalOverview {
+  today: string;
+  enrollments: Array<{
+    academicYearId: number;
+    academicYearLabel: string;
+    academicYearStatus: "DRAFT" | "ACTIVE" | "CLOSED" | "ARCHIVED";
+    courseName: string;
+    status: "ACTIVE" | "INACTIVE";
+  }>;
+  paidAmount: number;
+  charges: WithdrawalCharge[];
+  futurePayments: Array<{
+    conceptName: string;
+    academicYearLabel: string;
+    paidAmount: number;
+  }>;
+  withdrawals: StudentWithdrawal[];
+}
+
+export interface RegisterWithdrawalInput {
+  withdrawalDate: string;
+  reason: string;
+  chargeIds: number[];
+  expectedAmount: number;
+}
+
 export interface Payment {
   id: number;
   charge?: { enrollment: { academicYearId: number; course: Course; academicYear: { label: string } } } | null;
@@ -1082,6 +1139,13 @@ function financialYearQuery(academicYearId?: number) {
 }
 
 export const chargesApi = {
+  getWithdrawalOverview: (studentId: number) =>
+    request<WithdrawalOverview>(`/charges/withdrawals/${studentId}`),
+  registerWithdrawal: (studentId: number, data: RegisterWithdrawalInput) =>
+    request<{ id: number; cancelledAmount: number; count: number }>(
+      `/charges/withdrawals/${studentId}`,
+      { method: "POST", body: JSON.stringify(data) },
+    ),
   getEnrollmentFeeDraft: (academicYearId: number) =>
     request<{ draft: Omit<EnrollmentFeeInput, "academicYearId"> | null }>(
       `/charges/enrollment-fees/draft/${academicYearId}`,
