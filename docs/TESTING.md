@@ -240,6 +240,18 @@ Flujo completo contra Postgres real.
 | listar grupos | `GET /api/payments/groups` | `200`, `data` + `meta` |
 | sin JWT | `POST /api/payments/batch` | `401` |
 
+#### `test/overdue-reminders.e2e-spec.ts`
+
+Cambia una cuota mientras se envía un recordatorio anterior. Cubre el proceso
+diario de las 08:00 y los recordatorios que se envían desde Comunicaciones.
+
+| Cambio durante la ejecución | Esperado |
+|------|----------|
+| Cuota pagada, o pago aún sin confirmar en la base | Queda `PAID` y no recibe recordatorio de mora |
+| Abono parcial | Sin aviso con el saldo anterior; la ejecución siguiente marca la mora y avisa el saldo nuevo |
+| Cuota anulada | Queda `CANCELLED` y no recibe recordatorio |
+| Pago durante un envío desde Comunicaciones | Se omite al alumno sin deuda (`skipped`) o se informa el saldo restante |
+
 Credenciales e2e (solo BD de test): `e2e@baselogic.cl` / `e2e-secret`.
 
 ---
