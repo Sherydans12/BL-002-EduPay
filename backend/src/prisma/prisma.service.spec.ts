@@ -8,7 +8,7 @@ describe('PrismaService tenant isolation', () => {
     },
   );
 
-  it.each(['Student', 'Course', 'Payment'])(
+  it.each(['Student', 'Course', 'Payment', 'StudentWithdrawal'])(
     'mantiene el aislamiento tenant para el modelo de negocio %s',
     (model) => {
       expect(isTenantScopedModel(model)).toBe(true);

@@ -33,6 +33,7 @@ BL conserva su acceso administrativo legado.
 7. [ADR-0026: cobranza por año académico](../backend/docs/decisions/ADR-0026-billing-by-academic-year.md): años, cursos por año, matrículas y planes por matrícula.
 8. [Matrícula 2027 y portal](operations/MATRICULA-2027-PORTAL.md): revisión del padrón, emisión en BL-002 y flujo de pago del apoderado.
 9. [ADR-0031: namespace ejecutivo de solo lectura](../backend/docs/decisions/ADR-0031-executive-read-namespace.md) *(Aceptado, 2026-12-17)*: contrato JWKS y endpoints de consulta para el Panel de Dirección.
+10. [Retiro de un alumno](operations/RETIRO-DE-ALUMNOS.md): anulación de cuotas impagas, conservación de pagos y baja en Académico.
 
 `README-deploy.md` contiene una guía histórica de Coolify/Docker/cPanel y no
 describe la operación productiva actual. El [root README](../README.md) es la

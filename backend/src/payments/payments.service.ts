@@ -187,7 +187,7 @@ export class PaymentsService implements OnModuleInit {
 
     const charges = await tx.charge.findMany({
       where: { id: { in: uniqueChargeIds }, deletedAt: null },
-      select: { id: true, amount: true },
+      select: { id: true, amount: true, status: true },
     });
 
     for (const charge of charges) {
@@ -205,7 +205,11 @@ export class PaymentsService implements OnModuleInit {
         where: { id: charge.id },
         data: {
           paidAmount,
-          status: this.resolveChargeStatus(charge.amount, paidAmount),
+          // A cancelled charge never becomes debt again (ADR-0032).
+          status:
+            charge.status === ChargeStatus.CANCELLED
+              ? ChargeStatus.CANCELLED
+              : this.resolveChargeStatus(charge.amount, paidAmount),
         },
       });
     }
@@ -354,11 +358,16 @@ export class PaymentsService implements OnModuleInit {
               studentId: allocation.studentId,
               deletedAt: null,
             },
-            select: { id: true, amount: true, paidAmount: true },
+            select: { id: true, amount: true, paidAmount: true, status: true },
           });
 
           if (!charge) {
             throw new NotFoundException(RELATED_RECORD_NOT_FOUND);
+          }
+          if (charge.status === ChargeStatus.CANCELLED) {
+            throw new BadRequestException(
+              'No se puede pagar una cuota anulada',
+            );
           }
 
           const nextPaidAmount = charge.paidAmount + allocation.amount;

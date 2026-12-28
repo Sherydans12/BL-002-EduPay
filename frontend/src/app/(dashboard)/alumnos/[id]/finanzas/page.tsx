@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   Pencil,
   Users,
+  UserMinus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSelectedAcademicYear } from "@/components/academic-year-context";
@@ -32,7 +33,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { chargesApi, studentsApi } from "@/lib/api";
+import { ApiRequestError, chargesApi, studentsApi } from "@/lib/api";
 import { BoletaDownloadButton } from "@/components/boleta-download-button";
 import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import type {
@@ -44,6 +45,7 @@ import type {
   NotificationStatus,
   Student,
   StudentAccountStatement,
+  StudentWithdrawal,
 } from "@/lib/api";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
@@ -53,6 +55,8 @@ import {
 } from "@/app/(dashboard)/pagos/nuevo/PaymentReceiptModal";
 import { EditStudentFinancialDialog } from "./EditStudentFinancialDialog";
 import { EditGuardianFinancialDialog } from "./EditGuardianFinancialDialog";
+import { RegisterWithdrawalDialog } from "./RegisterWithdrawalDialog";
+import { WithdrawalHistory } from "./WithdrawalHistory";
 
 type Movement =
   | {
@@ -166,7 +170,8 @@ function buildMovements(
 
   let balance = 0;
   return rows.map((row) => {
-    balance += row.kind === "charge" ? row.debit : -row.credit;
+    if (row.kind === "payment") balance -= row.credit;
+    else if (row.status !== "CANCELLED") balance += row.debit;
     return { ...row, balance };
   });
 }
@@ -190,6 +195,31 @@ export default function StudentFinancialStatementPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [editStudentOpen, setEditStudentOpen] = useState(false);
   const [editGuardianOpen, setEditGuardianOpen] = useState(false);
+  const [withdrawalOpen, setWithdrawalOpen] = useState(false);
+  const [canWithdraw, setCanWithdraw] = useState(false);
+  const [withdrawals, setWithdrawals] = useState<StudentWithdrawal[]>([]);
+
+  const fetchWithdrawals = useCallback(async (isCurrent: () => boolean = () => true) => {
+    if (!Number.isFinite(studentId) || studentId <= 0) return;
+    try {
+      const overview = await chargesApi.getWithdrawalOverview(studentId);
+      if (!isCurrent()) return;
+      setWithdrawals(overview.withdrawals);
+      setCanWithdraw(true);
+    } catch (err: unknown) {
+      if (!isCurrent()) return;
+      // Sin permiso de pagos, o BACK anterior sin la ruta: no se ofrece.
+      setCanWithdraw(
+        !(err instanceof ApiRequestError && [403, 404].includes(err.status)),
+      );
+    }
+  }, [studentId]);
+
+  useEffect(() => {
+    let current = true;
+    void fetchWithdrawals(() => current);
+    return () => { current = false; };
+  }, [fetchWithdrawals]);
 
   useEffect(() => {
     fetchAllCourses().then(setCourses).catch(() => {});
@@ -353,7 +383,7 @@ export default function StudentFinancialStatementPage() {
             <span className="text-white font-medium">Ficha Financiera</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* Botón Imprimir Cartola */}
             <button
               type="button"
@@ -373,6 +403,17 @@ export default function StudentFinancialStatementPage() {
               <Wand2 className="h-4 w-4" />
               <span>Reestructurar Deuda</span>
             </Link>
+
+            {canWithdraw && (
+              <button
+                type="button"
+                onClick={() => setWithdrawalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-amber-500/35 bg-amber-500/10 text-xs font-medium text-amber-200 hover:bg-amber-500/20 hover:text-white transition-all"
+              >
+                <UserMinus className="h-4 w-4" aria-hidden />
+                <span>Registrar retiro</span>
+              </button>
+            )}
 
             {/* Botón Registrar Pago */}
             <Link
@@ -545,6 +586,8 @@ export default function StudentFinancialStatementPage() {
         {scopeControl}
         <p className="text-sm font-semibold text-[var(--color-text)]">Deuda pendiente · {formatCLP(totalPending)}</p>
       </div>
+
+      <WithdrawalHistory withdrawals={withdrawals} />
 
       {/* Tarjetas de Resumen Financiero (KPIs) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -763,7 +806,7 @@ export default function StudentFinancialStatementPage() {
                         </td>
 
                         {/* Cargo (Débito) */}
-                        <td className="px-5 py-3.5 text-right font-mono font-medium text-white tabular-nums">
+                        <td className={`px-5 py-3.5 text-right font-mono font-medium tabular-nums ${movement.kind === "charge" && movement.status === "CANCELLED" ? "text-[var(--color-text-muted)] line-through" : "text-white"}`}>
                           {movement.debit ? formatCLP(movement.debit) : "—"}
                         </td>
 
@@ -859,7 +902,7 @@ export default function StudentFinancialStatementPage() {
                               )}
                             </div>
                           ) : (
-                            movement.status !== "PAID" ? (
+                            movement.status !== "PAID" && movement.status !== "CANCELLED" ? (
                               <Link
                                 href={`/pagos/nuevo?studentId=${student.id}&chargeId=${movement.rawId}`}
                                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/35 text-emerald-300 hover:bg-emerald-600/30 transition-colors text-[11px] font-semibold"
@@ -917,9 +960,10 @@ export default function StudentFinancialStatementPage() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                 {statement.charges.map((charge, index) => {
-                  const balance = Math.max(charge.amount - charge.paidAmount, 0);
-                  const isPaid = charge.status === "PAID" || (charge.amount > 0 && charge.paidAmount >= charge.amount);
-                  const isOverdue = new Date(charge.dueDate) < new Date() && !isPaid;
+                  const isCancelled = charge.status === "CANCELLED";
+                  const balance = isCancelled ? 0 : Math.max(charge.amount - charge.paidAmount, 0);
+                  const isPaid = !isCancelled && (charge.status === "PAID" || (charge.amount > 0 && charge.paidAmount >= charge.amount));
+                  const isOverdue = new Date(charge.dueDate) < new Date() && !isPaid && !isCancelled;
 
                   return (
                     <div
@@ -954,7 +998,7 @@ export default function StudentFinancialStatementPage() {
                           }
                           className="text-[10px]"
                         >
-                          {isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
+                          {isCancelled ? "Anulada" : isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
                         </Badge>
                       </div>
 
@@ -988,7 +1032,11 @@ export default function StudentFinancialStatementPage() {
                         </div>
                       </div>
 
-                      {!isPaid && (
+                      {isCancelled && charge.notes && (
+                        <p className="whitespace-pre-line pt-2 text-xs text-[var(--color-text-secondary)]">{charge.notes}</p>
+                      )}
+
+                      {!isPaid && !isCancelled && (
                         <div className="pt-3">
                           <Link
                             href={`/pagos/nuevo?studentId=${student.id}&chargeId=${charge.id}`}
@@ -1070,6 +1118,17 @@ export default function StudentFinancialStatementPage() {
         student={student}
         courses={courses}
         onSaved={fetchFinancialStatement}
+      />
+
+      <RegisterWithdrawalDialog
+        open={withdrawalOpen}
+        onOpenChange={setWithdrawalOpen}
+        studentId={student.id}
+        studentName={student.name}
+        onRegistered={() => {
+          void fetchFinancialStatement();
+          void fetchWithdrawals();
+        }}
       />
 
       {/* Modal de Edición del Apoderado con Sincronización Familiar */}
