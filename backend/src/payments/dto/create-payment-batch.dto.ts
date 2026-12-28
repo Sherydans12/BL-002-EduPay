@@ -20,6 +20,7 @@ import { PaymentMethod } from '@prisma/client';
 import { Type, Transform, plainToInstance } from 'class-transformer';
 import { PaymentAllocationDto } from './payment-allocation.dto';
 import { BOLETA_FILE_URL_REGEX } from '../boleta-storage.util';
+import { TextBoolean } from '../../common/decorators/text-boolean.decorator';
 
 function parseAllocationsFromMultipart(value: unknown): unknown {
   const rows = Array.isArray(value)
@@ -122,11 +123,7 @@ export class CreatePaymentBatchDto {
       'Indica que la boleta quedará pendiente de emisión/carga posterior',
     example: true,
   })
-  @Transform(({ value }) =>
-    value == null || value === ''
-      ? undefined
-      : value === true || value === 'true',
-  )
+  @TextBoolean()
   @IsOptional()
   @IsBoolean()
   isBoletaPending?: boolean;
