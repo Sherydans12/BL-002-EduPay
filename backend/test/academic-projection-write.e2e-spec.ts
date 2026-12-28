@@ -388,6 +388,45 @@ describe('Academic projection write mode (e2e)', () => {
     expect(await intake.list(TENANT)).toEqual([]);
   });
 
+  it('moves the mirror of a student enrolled only in the next year when the course changes', async () => {
+    const before = await prisma.student.findFirstOrThrow({
+      where: { canonicalStudentId: newStudentCanonical },
+    });
+    await prisma.academicFinancialProjection.update({
+      where: {
+        tenantId_academicEnrollmentId: {
+          tenantId: TENANT,
+          academicEnrollmentId: newStudentEnrollment,
+        },
+      },
+      data: {
+        academicCourseId: randomUUID(),
+        courseLabel: '2° Básico A',
+        version: BigInt(2),
+        sourceUpdatedAt: new Date(),
+      },
+    });
+    const applied = await writer.run(TENANT, { dryRun: false });
+    expect(applied.changes.ENROLLMENT_COURSE_CHANGED).toBe(1);
+    expect(applied.mirrorsUpdated).toBe(1);
+
+    const moved = await prisma.student.findUniqueOrThrow({
+      where: { id: before.id },
+      include: { course: true, enrollments: true },
+    });
+    expect(moved.course.name).toBe('2° Básico A');
+    expect(moved.courseId).toBe(moved.enrollments[0]?.courseId);
+    expect(moved.financialSetup).toBe(before.financialSetup);
+    // A student enrolled in the ACTIVE year keeps that year's course.
+    expect(
+      (await prisma.student.findUniqueOrThrow({ where: { id: student1.id } }))
+        .courseId,
+    ).toBe(course2026.id);
+    expect((await writer.run(TENANT, { dryRun: false })).mirrorsUpdated).toBe(
+      0,
+    );
+  });
+
   it('keeps the institutional mirrors until the active future year starts', async () => {
     const futureStart = new Date();
     futureStart.setUTCFullYear(futureStart.getUTCFullYear() + 1);
