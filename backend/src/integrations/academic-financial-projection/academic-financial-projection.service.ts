@@ -135,6 +135,7 @@ export class AcademicFinancialProjectionService {
                 studentId: true,
                 amount: true,
                 paidAmount: true,
+                prepaymentId: true,
                 deletedAt: true,
                 status: true,
               },
@@ -156,7 +157,7 @@ export class AcademicFinancialProjectionService {
               const [charge] = current;
               state =
                 charge.status === 'PAID' &&
-                charge.amount > 0 &&
+                (charge.amount > 0 || charge.prepaymentId !== null) && // covered fee: amount 0 (ADR-0034)
                 charge.paidAmount >= charge.amount
                   ? 'PAID'
                   : 'DUE';

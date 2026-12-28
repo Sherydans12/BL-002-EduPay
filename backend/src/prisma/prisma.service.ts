@@ -15,6 +15,7 @@ const TENANT_MODELS = new Set([
   'Payment',
   'Charge',
   'StudentWithdrawal',
+  'AnnualPrepayment',
   'NotificationLog',
   'SentCommunication',
   'TenantEmailConfig',

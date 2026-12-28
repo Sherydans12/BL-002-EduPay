@@ -13,6 +13,7 @@ import type {
   PaymentMethod,
   Student,
 } from "@/lib/api";
+import { editablePlanCharges, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -179,6 +180,7 @@ export default function FinancialSetupRadarPage() {
   >({});
   const [concepts, setConcepts] = useState<PaymentConcept[]>([]);
   const [sheetLoading, setSheetLoading] = useState(false);
+  const [prepaid, setPrepaid] = useState(false);
   const [sheetError, setSheetError] = useState("");
   const sheetRequest = useRef(0);
   const [submitting, setSubmitting] = useState(false);
@@ -323,14 +325,15 @@ export default function FinancialSetupRadarPage() {
         ) as PaymentConcept[];
 
       const allConcepts = [...activeConcepts, ...planConcepts];
-      const planChargeIds = new Set(planRes.map(({ id }) => id));
+      const editable = editablePlanCharges(planRes);
+      setPrepaid(planRes.some(({ prepaymentId }) => prepaymentId));
+      const planChargeIds = new Set(planRes.filter(({ prepaymentId }) => !prepaymentId).map(({ id }) => id));
       const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
       setPaymentHistory(relevantPayments);
       setConcepts(allConcepts);
 
       if (isConfigured) {
-        // Las anuladas son historial: no se editan ni reciben pagos.
-        const planRows = planRes.filter(({ status }) => status !== "CANCELLED").map((charge) => ({
+        const planRows = editable.map((charge) => ({
           id: charge.id,
           conceptId: charge.conceptId,
           amount: charge.amount,
@@ -390,12 +393,13 @@ export default function FinancialSetupRadarPage() {
         (concept) => concept && !activeConceptIds.has(concept.id),
       ) as PaymentConcept[];
 
-    const planChargeIds = new Set(planRes.map(({ id }) => id));
+    setPrepaid(planRes.some(({ prepaymentId }) => prepaymentId));
+    const planChargeIds = new Set(planRes.filter(({ prepaymentId }) => !prepaymentId).map(({ id }) => id));
     const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
     setPaymentHistory(relevantPayments);
     setConcepts([...activeConcepts, ...planConcepts]);
     reset({
-      charges: planRes.filter(({ status }) => status !== "CANCELLED").map((charge) => ({
+      charges: editablePlanCharges(planRes).map((charge) => ({
         id: charge.id,
         conceptId: charge.conceptId,
         amount: charge.amount,
@@ -1170,8 +1174,14 @@ export default function FinancialSetupRadarPage() {
                 </div>
               </div>
 
+              {prepaid && !sheetLoading && (
+                <p className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4 text-sm text-emerald-100">
+                  Pagó {selectedYear?.label} con la promoción {PREPAYMENT_NAME}: la matrícula y las mensualidades no se editan aquí. Para deshacerla, anula su pago en Historial Pagos.
+                </p>
+              )}
+
               {/* Bloque Generador Escolar Inteligente */}
-              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-4 space-y-3">
+              <div hidden={prepaid} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-4 space-y-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">

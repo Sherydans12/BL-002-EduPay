@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { chargesApi, type Student } from "@/lib/api";
+import {
+  chargesApi,
+  paymentsApi,
+  type PrepaymentOffer,
+  type PrepaymentPreview,
+  type Student,
+} from "@/lib/api";
+import { sessionHasPermission } from "@/lib/academic-year-selection";
+import { previousMonthly } from "@/lib/annual-prepayment";
 import {
   enrollmentFee,
   otherYearsDebt,
@@ -13,6 +21,9 @@ export interface FamilyRow {
   student: Student;
   fee: EnrollmentFee | { state: "INACTIVE" };
   otherDebt: { labels: string[]; amount: number };
+  /** Promoción anual para este alumno; ausente si no está disponible. */
+  prepayment?: PrepaymentPreview["students"][number];
+  previousMonthly: { label: string; amount: number } | null;
 }
 
 export interface FamilyRequest {
@@ -22,10 +33,17 @@ export interface FamilyRequest {
   studentId?: number;
 }
 
-type Loaded = { request: FamilyRequest; rows: FamilyRow[] };
+type Loaded = {
+  request: FamilyRequest;
+  rows: FamilyRow[];
+  offer: PrepaymentOffer | null;
+  offerFailed: boolean;
+};
+
+const NO_OFFER: PrepaymentPreview = { offer: null, students: [] };
 
 /** Familia elegida, con el estado de matrícula de cada alumno en el año. */
-export function useFamilyFees(academicYearId: number) {
+export function useFamilyFees(academicYearId: number, yearLabel: string) {
   const [request, setRequest] = useState<FamilyRequest | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loading, setLoading] = useState(false);
@@ -44,8 +62,19 @@ export function useFamilyFees(academicYearId: number) {
           next.guardianId,
           academicYearId,
         );
-        const rows = await Promise.all(
-          students.map(async (student): Promise<FamilyRow> => {
+        // Una falla de la promoción no impide cobrar la matrícula.
+        const previewRequest =
+          students.length && sessionHasPermission("manage:payments")
+            ? paymentsApi
+                .previewAnnualPrepayment(
+                  academicYearId,
+                  students.map(({ id }) => id),
+                )
+                .catch(() => null)
+            : Promise.resolve(NO_OFFER);
+        const [preview, ...rows] = await Promise.all([
+          previewRequest,
+          ...students.map(async (student): Promise<FamilyRow> => {
             // Todos los años: además de la matrícula, avisa saldos anteriores.
             const statement = await chargesApi.getAccountStatement(
               student.id,
@@ -58,20 +87,31 @@ export function useFamilyFees(academicYearId: number) {
                   ? { state: "INACTIVE" }
                   : enrollmentFee(statement, academicYearId),
               otherDebt: otherYearsDebt(statement.charges, academicYearId),
+              previousMonthly: previousMonthly(statement.charges, yearLabel),
             };
           }),
-        );
+        ]);
         if (current !== sequence.current) return;
-        setLoaded({ request: next, rows });
+        const promotions = new Map(
+          preview?.students.map((item) => [item.studentId, item]),
+        );
+        setLoaded({
+          request: next,
+          rows: rows.map((row) => ({
+            ...row,
+            prepayment: promotions.get(row.student.id),
+          })),
+          offer: preview?.offer ?? null,
+          offerFailed: preview === null,
+        });
         setSelected(
-          new Set(
-            rows
-              .filter(({ fee }) => fee.state === "PAYABLE")
-              .map(({ student }) => student.id)
-              .filter((id) =>
-                keep ? keep.has(id) : !next.studentId || next.studentId === id,
-              ),
-          ),
+          keep ??
+            new Set(
+              rows
+                .filter(({ fee }) => fee.state === "PAYABLE")
+                .map(({ student }) => student.id)
+                .filter((id) => !next.studentId || next.studentId === id),
+            ),
         );
       } catch {
         if (current !== sequence.current) return;
@@ -81,7 +121,7 @@ export function useFamilyFees(academicYearId: number) {
         if (current === sequence.current) setLoading(false);
       }
     },
-    [academicYearId],
+    [academicYearId, yearLabel],
   );
 
   const clear = useCallback(() => {
@@ -104,6 +144,8 @@ export function useFamilyFees(academicYearId: number) {
   return {
     request,
     rows: loaded?.rows ?? [],
+    offer: loaded?.offer ?? null,
+    offerFailed: loaded?.offerFailed ?? false,
     loading,
     error,
     selected,
@@ -118,5 +160,6 @@ export function useFamilyFees(academicYearId: number) {
         : Promise.resolve(),
     clear,
     toggle,
+    select: (ids: number[]) => setSelected(new Set(ids)),
   };
 }
