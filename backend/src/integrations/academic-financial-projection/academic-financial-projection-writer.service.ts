@@ -263,10 +263,12 @@ export class AcademicFinancialProjectionWriterService {
   /**
    * Keeps `Student.courseId` and `Student.financialSetup` as the mirror of the
    * enrollment in the tenant's ACTIVE year (ADR-0026, the most recent when
-   * several are active). Only rows that differ are touched.
+   * several are active). A student without an enrollment in that year (e.g.
+   * admitted for the next one) shows the course of their latest active
+   * enrollment instead. Only rows that differ are touched.
    */
   async syncMirrors(tx: Tx, tenantId: string): Promise<number> {
-    return tx.$executeRaw`
+    const current = await tx.$executeRaw`
       UPDATE "students" s
       SET "courseId" = e."courseId",
           "financialSetup" = e."financialSetup",
@@ -284,6 +286,34 @@ export class AcademicFinancialProjectionWriterService {
         )
         AND (s."courseId" <> e."courseId"
           OR s."financialSetup" <> e."financialSetup")`;
+    const upcoming = await tx.$executeRaw`
+      WITH current_year AS (
+        SELECT y."id" FROM "academic_years" y
+        WHERE y."tenantId" = ${tenantId} AND y."status" = 'ACTIVE'
+        ORDER BY CASE WHEN y."startDate" <= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Santiago')::date THEN 0 ELSE 1 END,
+          y."startDate" DESC, y."id" DESC
+        LIMIT 1
+      ), latest AS (
+        SELECT DISTINCT ON (e."studentId") e."studentId", e."courseId"
+        FROM "enrollments" e
+        JOIN "academic_years" y ON y."id" = e."academicYearId"
+        CROSS JOIN current_year c
+        WHERE e."tenantId" = ${tenantId}
+          AND e."status" = 'ACTIVE'
+          AND NOT EXISTS (
+            SELECT 1 FROM "enrollments" own
+            WHERE own."studentId" = e."studentId"
+              AND own."academicYearId" = c."id"
+          )
+        ORDER BY e."studentId", y."startDate" DESC, y."id" DESC
+      )
+      UPDATE "students" s
+      SET "courseId" = l."courseId", "updatedAt" = NOW()
+      FROM latest l
+      WHERE l."studentId" = s."id"
+        AND s."tenantId" = ${tenantId}
+        AND s."courseId" <> l."courseId"`;
+    return current + upcoming;
   }
 
   /**

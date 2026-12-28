@@ -71,6 +71,11 @@ Reglas:
   Cuando Académico activa 2027 y BL lo recibe, ese año pasa a ser el activo y
   el espejo de cada alumno con matrícula 2027 se mueve a ella, con su plan
   `PENDING`.
+- **Alumno sin matrícula en el año activo** (28-12-2026). Quien ingresa para el
+  año siguiente no tiene fila que reflejar: `Student.courseId` sigue el curso
+  de su matrícula `ACTIVE` más reciente, para que un cambio de curso en
+  Académico llegue a la ficha, el portal y las comunicaciones.
+  `Student.financialSetup` no cambia por esta vía.
 - **Resultado por fila** en la sombra: `writeOutcome` (`APPLIED`,
   `PENDING_INTAKE`, `CONFLICT`, `SKIPPED`), `writeReasonCode`, `writtenAt` y
   `writtenVersion`. Son pendientes las filas no escritas en su versión vigente
