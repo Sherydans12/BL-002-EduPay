@@ -804,6 +804,8 @@ export type StudentsListParams = {
   /** Hermanos de una familia: alumnos del apoderado indicado. */
   guardianId?: number;
   status?: StudentStatus;
+  /** Matrícula activa o de baja en el año consultado. */
+  enrollmentStatus?: "ACTIVE" | "INACTIVE";
   page?: number;
   limit?: number;
   search?: string;
@@ -815,6 +817,7 @@ export const studentsApi = {
     if (params?.courseId) qs.set("courseId", params.courseId.toString());
     if (params?.guardianId) qs.set("guardianId", params.guardianId.toString());
     if (params?.status) qs.set("status", params.status);
+    if (params?.enrollmentStatus) qs.set("enrollmentStatus", params.enrollmentStatus);
     if (params?.page) qs.set("page", params.page.toString());
     if (params?.limit) qs.set("limit", params.limit.toString());
     if (params?.search?.trim()) qs.set("search", params.search.trim());

@@ -185,7 +185,7 @@ export class ReportsService {
     const chargeQuery = {
       where: {
         deletedAt: null,
-        ...(period ? { status: { not: 'CANCELLED' as const } } : {}),
+        status: { not: 'CANCELLED' as const },
       },
       select: {
         id: true,
