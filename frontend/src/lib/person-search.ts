@@ -50,15 +50,19 @@ export async function searchGuardians(
   return { items: res.data, total: res.meta.total };
 }
 
-/** Carga los alumnos de un apoderado (hermanos) sin recorrer el padrón. */
+/**
+ * Carga los alumnos de un apoderado (hermanos) sin recorrer el padrón. Con
+ * `academicYearId`, solo los matriculados ese año, con su curso de ese año.
+ */
 export async function fetchGuardianStudents(
   guardianId: number,
+  academicYearId: number | null = null,
 ): Promise<Student[]> {
   const all: Student[] = [];
   for (let page = 1; page <= FAMILY_MAX_PAGES; page += 1) {
     const res = await studentsApi.getAll({
       guardianId,
-      academicYearId: null,
+      academicYearId,
       page,
       limit: FAMILY_PAGE_LIMIT,
     });

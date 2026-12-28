@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -18,6 +19,7 @@ import {
   paymentAcademicYearWhere,
   requireAcademicYear,
 } from '../academic-years/academic-years.service';
+import { lockCharges } from '../charges/charge-lock';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { buildPaymentGroupsWorkbookBuffer } from '../common/excel/payment-groups-sheet.export';
 import { MailService } from '../mail/mail.service';
@@ -178,6 +180,30 @@ export class PaymentsService implements OnModuleInit {
     return ChargeStatus.PENDING;
   }
 
+  /**
+   * ADR-0033: a settled charge never takes another payment. Paying more than
+   * the balance stays allowed for installments (credit in favour), but not for
+   * the enrollment fee, which is charged once.
+   */
+  private assertChargeAcceptsPayment(
+    charge: { amount: number; paidAmount: number; isEnrollmentFee: boolean },
+    amount: number,
+  ): void {
+    const balance = charge.amount - charge.paidAmount;
+    if (balance <= 0) {
+      throw new ConflictException(
+        charge.isEnrollmentFee
+          ? 'La matrícula ya está pagada. No se registró un nuevo cobro.'
+          : 'La cuota ya está pagada. No se registró un nuevo cobro.',
+      );
+    }
+    if (charge.isEnrollmentFee && amount > balance) {
+      throw new ConflictException(
+        'El monto supera el saldo de la matrícula. Actualiza el estado del alumno antes de cobrar.',
+      );
+    }
+  }
+
   private async recalculateCharges(
     tx: Prisma.TransactionClient,
     chargeIds: Array<number | null | undefined>,
@@ -321,6 +347,11 @@ export class PaymentsService implements OnModuleInit {
     const isBoletaPending = !boletaNumber;
 
     const result = await this.prisma.$transaction(async (tx) => {
+      await lockCharges(
+        tx,
+        dto.allocations.map(({ chargeId }) => chargeId),
+      );
+
       const group = await tx.paymentGroup.create({
         data: {
           totalAmount: dto.totalAmount,
@@ -358,7 +389,13 @@ export class PaymentsService implements OnModuleInit {
               studentId: allocation.studentId,
               deletedAt: null,
             },
-            select: { id: true, amount: true, paidAmount: true, status: true },
+            select: {
+              id: true,
+              amount: true,
+              paidAmount: true,
+              status: true,
+              isEnrollmentFee: true,
+            },
           });
 
           if (!charge) {
@@ -369,6 +406,7 @@ export class PaymentsService implements OnModuleInit {
               'No se puede pagar una cuota anulada',
             );
           }
+          this.assertChargeAcceptsPayment(charge, allocation.amount);
 
           const nextPaidAmount = charge.paidAmount + allocation.amount;
           const nextStatus =
@@ -400,32 +438,35 @@ export class PaymentsService implements OnModuleInit {
   }
 
   async markChargePaid(chargeId: number, dto: MarkChargePaidDto) {
-    const charge = await this.prisma.charge.findFirst({
-      where: { id: chargeId, deletedAt: null },
-      include: { student: { include: { guardian: true } }, concept: true },
-    });
-
-    if (!charge) {
-      throw new NotFoundException(`Charge #${chargeId} not found`);
-    }
-
-    if (charge.status === ChargeStatus.CANCELLED) {
-      throw new BadRequestException('No se puede pagar una cuota anulada');
-    }
-
-    const remainingAmount = Math.max(charge.amount - charge.paidAmount, 0);
-    if (remainingAmount <= 0) {
-      throw new BadRequestException('La cuota ya se encuentra pagada');
-    }
-
     const method = dto.method ?? PaymentMethod.TRANSFER;
     const paymentDate = dto.paymentDate
       ? new Date(dto.paymentDate)
       : new Date();
-    const notes =
-      dto.notes?.trim() || `Pago rápido registrado para ${charge.concept.name}`;
 
     return this.prisma.$transaction(async (tx) => {
+      await lockCharges(tx, [chargeId]);
+      const charge = await tx.charge.findFirst({
+        where: { id: chargeId, deletedAt: null },
+        include: { concept: true },
+      });
+
+      if (!charge) {
+        throw new NotFoundException(`Charge #${chargeId} not found`);
+      }
+
+      if (charge.status === ChargeStatus.CANCELLED) {
+        throw new BadRequestException('No se puede pagar una cuota anulada');
+      }
+
+      const remainingAmount = Math.max(charge.amount - charge.paidAmount, 0);
+      if (remainingAmount <= 0) {
+        throw new BadRequestException('La cuota ya se encuentra pagada');
+      }
+
+      const notes =
+        dto.notes?.trim() ||
+        `Pago rápido registrado para ${charge.concept.name}`;
+
       const group = await tx.paymentGroup.create({
         data: {
           totalAmount: remainingAmount,
@@ -947,6 +988,10 @@ export class PaymentsService implements OnModuleInit {
         throw new NotFoundException(`PaymentGroup #${id} not found`);
       }
 
+      await lockCharges(
+        tx,
+        group.payments.map((payment) => payment.chargeId),
+      );
       const deletedAt = new Date();
 
       const updatedGroup = await tx.paymentGroup.update({
