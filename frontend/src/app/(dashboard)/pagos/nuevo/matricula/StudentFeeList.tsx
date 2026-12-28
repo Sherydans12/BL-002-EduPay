@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isCoveredFee, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 import { todayInChile } from "@/lib/enrollment-fee";
 import { formatPaymentDate } from "@/lib/format-payment-date";
@@ -21,6 +22,12 @@ function FeeStatus({ row, yearLabel }: { row: FamilyRow; yearLabel: string }) {
   const { fee } = row;
   switch (fee.state) {
     case "PAID":
+      if (isCoveredFee(fee.charge))
+        return (
+          <p className="text-sm text-emerald-300">
+            Matrícula cubierta por la promoción {PREPAYMENT_NAME}. No se cobra.
+          </p>
+        );
       return (
         <p className="text-sm text-emerald-300">
           Matrícula pagada{paidDetail(fee)}. No se puede cobrar de nuevo.
@@ -69,17 +76,45 @@ function FeeStatus({ row, yearLabel }: { row: FamilyRow; yearLabel: string }) {
   }
 }
 
+function PrepaymentStatus({ row, yearLabel }: { row: FamilyRow; yearLabel: string }) {
+  const { prepayment, previousMonthly } = row;
+  if (!prepayment?.quote)
+    return (
+      <p className="text-sm text-[var(--color-text-secondary)]">
+        No puede usar la promoción. {prepayment?.reason ?? ""}
+      </p>
+    );
+  return (
+    <>
+      <p className="text-sm text-emerald-300">
+        {prepayment.quote.enrollmentFeeCredited
+          ? `Matrícula ${yearLabel} ya pagada: se descuenta del total.`
+          : `Matrícula ${yearLabel} sin costo.`}
+      </p>
+      {previousMonthly && (
+        <p className="text-sm text-[var(--color-text-secondary)]">
+          Su mensualidad {previousMonthly.label} fue de{" "}
+          {formatCLP(previousMonthly.amount)}.
+        </p>
+      )}
+    </>
+  );
+}
+
 /** Alumnos de la familia con su curso, estado y monto. */
 export function StudentFeeList({
   rows,
   yearLabel,
   selected,
+  prepayment,
   disabled,
   onToggle,
 }: {
   rows: FamilyRow[];
   yearLabel: string;
   selected: ReadonlySet<number>;
+  /** Muestra lo que cada alumno paga con la promoción anual. */
+  prepayment: boolean;
   disabled: boolean;
   onToggle: (studentId: number) => void;
 }) {
@@ -87,7 +122,15 @@ export function StudentFeeList({
     <ul className="divide-y divide-[var(--color-border)]">
       {rows.map((row) => {
         const { student, fee, otherDebt } = row;
-        const payable = fee.state === "PAYABLE";
+        const quote = prepayment ? row.prepayment?.quote : null;
+        const payable = prepayment ? Boolean(quote) : fee.state === "PAYABLE";
+        const amount = prepayment
+          ? quote?.totalAmount
+          : fee.state === "PAYABLE"
+            ? fee.balance
+            : fee.state === "PAID"
+              ? fee.charge.amount
+              : undefined;
         const inputId = `enrollment-fee-${student.id}`;
         return (
           <li key={student.id} className="flex items-start gap-3 py-4">
@@ -114,19 +157,23 @@ export function StudentFeeList({
                     {student.course.name}
                   </span>
                 </label>
-                {(fee.state === "PAYABLE" || fee.state === "PAID") && (
+                {amount !== undefined && (
                   <span
                     className={`tabular-nums ${payable ? "font-semibold text-white" : "text-[var(--color-text-secondary)]"}`}
                   >
-                    {formatCLP(payable ? fee.balance : fee.charge.amount)}
+                    {formatCLP(amount)}
                   </span>
                 )}
               </div>
-              <FeeStatus row={row} yearLabel={yearLabel} />
+              {prepayment ? (
+                <PrepaymentStatus row={row} yearLabel={yearLabel} />
+              ) : (
+                <FeeStatus row={row} yearLabel={yearLabel} />
+              )}
               {otherDebt.amount > 0 && (
                 <p className="text-sm text-[var(--color-text-secondary)]">
                   Tiene {formatCLP(otherDebt.amount)} por pagar de{" "}
-                  {otherDebt.labels.join(" y ")}. No impide cobrar la matrícula aquí.
+                  {otherDebt.labels.join(" y ")}. No impide registrar este pago.
                 </p>
               )}
             </div>

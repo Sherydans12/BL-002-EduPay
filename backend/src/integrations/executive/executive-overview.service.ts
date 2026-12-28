@@ -144,9 +144,10 @@ export class ExecutiveOverviewService {
       this.prisma.$queryRaw<{ issued: number; paid: number }[]>(Prisma.sql`
         SELECT
           COUNT(*)::int AS issued,
-          (COUNT(*) FILTER (WHERE t.expected > 0 AND t.collected >= t.expected))::int AS paid
+          (COUNT(*) FILTER (WHERE (t.expected > 0 OR t.covered) AND t.collected >= t.expected))::int AS paid
         FROM (
-          SELECT e."studentId", SUM(c.amount) AS expected, SUM(c."paidAmount") AS collected
+          SELECT e."studentId", SUM(c.amount) AS expected, SUM(c."paidAmount") AS collected,
+                 BOOL_OR(c."prepaymentId" IS NOT NULL) AS covered
           ${charges}
             AND c."isEnrollmentFee"
             AND c.status <> 'CANCELLED'
@@ -313,6 +314,7 @@ export class ExecutiveOverviewService {
         COUNT(c.id) FILTER (WHERE c."isEnrollmentFee" AND c."deletedAt" IS NULL AND c.status <> 'CANCELLED') AS fee_count,
         COALESCE(SUM(c.amount) FILTER (WHERE c."isEnrollmentFee" AND c."deletedAt" IS NULL AND c.status <> 'CANCELLED'), 0) AS fee_amount,
         COALESCE(SUM(c."paidAmount") FILTER (WHERE c."isEnrollmentFee" AND c."deletedAt" IS NULL AND c.status <> 'CANCELLED'), 0) AS fee_paid,
+        COALESCE(BOOL_OR(c."prepaymentId" IS NOT NULL) FILTER (WHERE c."isEnrollmentFee" AND c."deletedAt" IS NULL AND c.status <> 'CANCELLED'), false) AS fee_covered,
         COALESCE(BOOL_OR(${overdue}) FILTER (WHERE c."isEnrollmentFee"), false) AS fee_overdue
       FROM enrollments e
       JOIN students s ON s.id = e."studentId" AND s."tenantId" = e."tenantId" AND s."deletedAt" IS NULL
@@ -325,7 +327,7 @@ export class ExecutiveOverviewService {
       (COUNT(*) FILTER (WHERE x."financialSetup" = 'CONFIGURED'))::int AS configured,
       (COUNT(*) FILTER (WHERE x."financialSetup" = 'PENDING'))::int AS setup_pending,
       (COUNT(*) FILTER (WHERE x.fee_count > 0))::int AS issued,
-      (COUNT(*) FILTER (WHERE x.fee_count > 0 AND x.fee_amount > 0 AND x.fee_paid >= x.fee_amount))::int AS paid,
+      (COUNT(*) FILTER (WHERE x.fee_count > 0 AND (x.fee_amount > 0 OR x.fee_covered) AND x.fee_paid >= x.fee_amount))::int AS paid,
       (COUNT(*) FILTER (WHERE x.fee_overdue))::int AS overdue`;
 
     type Counters = {

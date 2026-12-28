@@ -6,8 +6,12 @@ import {
   buildPaymentBatchFormData,
   paymentsApi,
   type AcademicYear,
-  type PaymentMethod,
 } from "@/lib/api";
+import {
+  deadlineError,
+  PREPAYMENT_NAME,
+  summarizeQuotes,
+} from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 import {
   todayInChile,
@@ -15,21 +19,15 @@ import {
   type DraftField,
   type EnrollmentPaymentDraft,
 } from "@/lib/enrollment-fee";
-import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import { PaymentReceiptModal, type ReceiptData } from "../PaymentReceiptModal";
 import { BoletaField } from "./BoletaField";
 import { FamilySearch } from "./FamilySearch";
-import { FieldError, fieldClass } from "./fields";
+import { MethodAndDate } from "./MethodAndDate";
+import { PaymentTypeChoice } from "./PaymentTypeChoice";
+import { PrepaymentReview } from "./PrepaymentReview";
 import { StudentFeeList } from "./StudentFeeList";
 import { useFamilyFees, type FamilyRequest } from "./use-family-fees";
 
-const METHODS: PaymentMethod[] = [
-  "TRANSFER",
-  "CASH",
-  "DEBIT",
-  "CREDIT",
-  "CHECK",
-];
 /** Campo que recibe el foco cuando falla la validación, en orden visual. */
 const FIELD_IDS: Array<[DraftField, string]> = [
   ["method", "enrollment-method-TRANSFER"],
@@ -39,7 +37,7 @@ const FIELD_IDS: Array<[DraftField, string]> = [
 
 /** Cobro de matrícula: buscar, elegir, pagar y seguir con la siguiente familia. */
 export function EnrollmentPayment({ year }: { year: AcademicYear }) {
-  const family = useFamilyFees(year.id);
+  const family = useFamilyFees(year.id, year.label);
   const [draft, setDraft] = useState<EnrollmentPaymentDraft>(() => ({
     method: null,
     paymentDate: todayInChile(),
@@ -48,6 +46,10 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
     boletaFile: null,
   }));
   const [errors, setErrors] = useState<Partial<Record<DraftField, string>>>({});
+  /** Sigue elegida aunque la oferta desaparezca: nunca cobra otra cosa. */
+  const [prepayment, setPrepayment] = useState(false);
+  const [regularFee, setRegularFee] = useState(false);
+  const [regularFeeError, setRegularFeeError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [failure, setFailure] = useState("");
   const [registered, setRegistered] = useState<ReceiptData[]>([]);
@@ -63,8 +65,20 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
       ? [{ student, charge: fee.charge, amount: fee.balance }]
       : [],
   );
-  const total = lines.reduce((sum, { amount }) => sum + amount, 0);
-  const hasPayable = family.rows.some(({ fee }) => fee.state === "PAYABLE");
+  const { offer } = family;
+  const prepaid = family.rows.flatMap(({ student, fee, prepayment: item }) =>
+    item?.quote && family.selected.has(student.id)
+      ? [{ student, fee, quote: item.quote }]
+      : [],
+  );
+  const summary = summarizeQuotes(prepaid.map(({ quote }) => quote));
+  const count = prepayment ? prepaid.length : lines.length;
+  const total = prepayment
+    ? summary.total
+    : lines.reduce((sum, { amount }) => sum + amount, 0);
+  const hasPayable = family.rows.some(({ fee, prepayment: item }) =>
+    prepayment ? item?.quote : fee.state === "PAYABLE",
+  );
   const guardianEmail =
     family.rows[0]?.student.guardian.email?.trim() || null;
 
@@ -77,53 +91,98 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
     });
   }
 
-  async function choose(request: FamilyRequest) {
+  /** La confirmación vale solo para los alumnos que se ven al marcarla. */
+  function resetConfirmation() {
+    setRegularFee(false);
+    setRegularFeeError("");
+  }
+
+  /** La boleta y la promoción pertenecen a un cobro: no pasan a otra familia. */
+  function resetPayment() {
     setFailure("");
     setErrors({});
-    // La boleta pertenece a un cobro: no pasa de una familia a otra.
+    setPrepayment(false);
+    resetConfirmation();
     setDraft((current) => ({ ...current, boletaNumber: "", boletaFile: null }));
+  }
+
+  function chooseType(next: boolean) {
+    setPrepayment(next);
+    setFailure("");
+    setErrors({});
+    resetConfirmation();
+    const only = family.request?.studentId;
+    family.select(
+      family.rows
+        .filter(({ fee, prepayment: item }) =>
+          next ? item?.quote : fee.state === "PAYABLE",
+        )
+        .map(({ student }) => student.id)
+        .filter((id) => !only || only === id),
+    );
+  }
+
+  async function choose(request: FamilyRequest) {
+    resetPayment();
     await family.load(request);
     familyHeading.current?.focus();
   }
 
   function next() {
     family.clear();
-    setFailure("");
-    setErrors({});
-    setDraft((current) => ({ ...current, boletaNumber: "", boletaFile: null }));
+    resetPayment();
     searchRef.current?.focus();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || family.loading || !lines.length) return;
+    if (inFlight.current || family.loading || !count) return;
     const invalid = validateDraft(draft);
+    if (prepayment && offer && !invalid.paymentDate) {
+      const late = deadlineError(offer, draft.paymentDate);
+      if (late) invalid.paymentDate = late;
+    }
     setErrors(invalid);
+    const unconfirmed = prepayment && !regularFee;
+    setRegularFeeError(
+      unconfirmed ? "Confirma la mensualidad normal antes de registrar." : "",
+    );
     const firstInvalid = FIELD_IDS.find(([field]) => invalid[field]);
-    if (firstInvalid) document.getElementById(firstInvalid[1])?.focus();
-    if (Object.keys(invalid).length || !draft.method) return;
+    if (unconfirmed) document.getElementById("prepayment-confirmation")?.focus();
+    else if (firstInvalid) document.getElementById(firstInvalid[1])?.focus();
+    if (unconfirmed || Object.keys(invalid).length || !draft.method) return;
 
     inFlight.current = true;
     setSubmitting(true);
     setFailure("");
     const pending = draft.boleta === "PENDING";
     try {
-      const group = await paymentsApi.createBatch(
-        buildPaymentBatchFormData({
-          totalAmount: total,
-          method: draft.method,
-          paymentDate: draft.paymentDate,
-          allocations: lines.map(({ student, charge, amount }) => ({
-            studentId: student.id,
-            chargeId: charge.id,
-            conceptId: charge.conceptId,
-            amount,
-          })),
-          boletaNumber: pending ? undefined : draft.boletaNumber,
-          isBoletaPending: pending,
-          boleta: pending ? undefined : (draft.boletaFile ?? undefined),
-        }),
-      );
+      const receiptFields = {
+        method: draft.method,
+        paymentDate: draft.paymentDate,
+        boletaNumber: pending ? undefined : draft.boletaNumber,
+        boleta: pending ? undefined : (draft.boletaFile ?? undefined),
+      };
+      const group = prepayment
+        ? await paymentsApi.registerAnnualPrepayment({
+            ...receiptFields,
+            academicYearId: year.id,
+            studentIds: prepaid.map(({ student }) => student.id),
+            expectedAmount: total,
+          })
+        : await paymentsApi.createBatch(
+            buildPaymentBatchFormData({
+              ...receiptFields,
+              totalAmount: total,
+              isBoletaPending: pending,
+              allocations: lines.map(({ student, charge, amount }) => ({
+                studentId: student.id,
+                chargeId: charge.id,
+                conceptId: charge.conceptId,
+                amount,
+              })),
+            }),
+          );
       setRegistered((current) => [
         {
           groupId: group.id,
@@ -133,12 +192,22 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
           boletaNumber: pending ? undefined : draft.boletaNumber.trim(),
           isBoletaPending: pending,
           guardianName: family.request?.guardianName,
-          items: lines.map(({ student, charge, amount }) => ({
+          items: (prepayment
+            ? prepaid.map(({ student, quote }) => ({
+                student,
+                conceptName: `${PREPAYMENT_NAME} ${year.label}`,
+                amount: quote.totalAmount,
+              }))
+            : lines.map(({ student, charge, amount }) => ({
+                student,
+                conceptName: charge.concept.name,
+                amount,
+              }))
+          ).map(({ student, ...item }) => ({
+            ...item,
             studentName: student.name,
             courseName: student.course.name,
             rut: student.rut,
-            conceptName: charge.concept.name,
-            amount,
           })),
         },
         ...current,
@@ -151,6 +220,7 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
           : "No pudimos confirmar si el pago quedó registrado. Revisa el estado actualizado de cada alumno antes de intentar de nuevo.",
       );
       // Otra persona o el Portal pudo cobrar mientras tanto.
+      resetConfirmation();
       await family.reload();
       failureRef.current?.focus();
     } finally {
@@ -258,83 +328,65 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
             </p>
           ) : (
             <>
+              {offer && (
+                <PaymentTypeChoice
+                  offer={offer}
+                  prepayment={prepayment}
+                  disabled={submitting || family.loading}
+                  onChange={chooseType}
+                />
+              )}
+              {family.offerFailed && (
+                <p role="status" className="mt-4 text-sm text-amber-200">
+                  No se pudo consultar si hay una promoción vigente.{" "}
+                  <button
+                    type="button"
+                    onClick={() => void family.reload()}
+                    disabled={submitting || family.loading}
+                    className="min-h-11 text-blue-300 underline focus-visible:outline-2"
+                  >
+                    Consultar de nuevo
+                  </button>
+                </p>
+              )}
               <StudentFeeList
                 rows={family.rows}
                 yearLabel={year.label}
                 selected={family.selected}
+                prepayment={prepayment}
                 disabled={submitting || family.loading}
-                onToggle={family.toggle}
+                onToggle={(studentId) => {
+                  resetConfirmation();
+                  family.toggle(studentId);
+                }}
               />
               {hasPayable && (
                 <div className="space-y-5 border-t border-[var(--color-border)] pt-5">
+                  {prepayment && offer && prepaid.length > 0 && (
+                    <PrepaymentReview
+                      offer={offer}
+                      summary={summary}
+                      names={prepaid.map(({ student }) => student.name)}
+                      confirmed={regularFee}
+                      error={regularFeeError}
+                      disabled={submitting}
+                      onConfirm={(confirmed) => {
+                        setRegularFee(confirmed);
+                        setRegularFeeError("");
+                      }}
+                    />
+                  )}
                   <div className="grid gap-5 lg:grid-cols-2">
-                    <div className="space-y-5">
-                      <fieldset>
-                        <legend className="mb-2 text-sm font-medium text-[var(--color-text-secondary)]">
-                          Medio de pago
-                        </legend>
-                        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3">
-                          {METHODS.map((method) => (
-                            <label
-                              key={method}
-                              className="flex min-h-11 cursor-pointer items-center justify-center rounded-lg border border-[var(--color-border)] px-2 text-sm text-[var(--color-text-secondary)] has-checked:border-[var(--color-primary)] has-checked:bg-[var(--color-primary)]/15 has-checked:text-white has-focus-visible:outline-2 has-focus-visible:outline-[var(--color-primary)]"
-                            >
-                              <input
-                                id={`enrollment-method-${method}`}
-                                type="radio"
-                                name="enrollment-method"
-                                value={method}
-                                checked={draft.method === method}
-                                disabled={submitting}
-                                aria-describedby={
-                                  errors.method
-                                    ? "enrollment-method-error"
-                                    : undefined
-                                }
-                                onChange={() => change({ method })}
-                                className="sr-only"
-                              />
-                              {METHOD_LABELS[method]}
-                            </label>
-                          ))}
-                        </div>
-                        <FieldError id="enrollment-method-error">
-                          {errors.method}
-                        </FieldError>
-                      </fieldset>
-                      <div>
-                        <label
-                          htmlFor="enrollment-payment-date"
-                          className="mb-1 block text-sm font-medium text-[var(--color-text-secondary)]"
-                        >
-                          Fecha del pago
-                        </label>
-                        <input
-                          id="enrollment-payment-date"
-                          type="date"
-                          value={draft.paymentDate}
-                          max={todayInChile()}
-                          disabled={submitting}
-                          aria-invalid={Boolean(errors.paymentDate)}
-                          aria-describedby={
-                            errors.paymentDate
-                              ? "enrollment-payment-date-error"
-                              : undefined
-                          }
-                          onChange={(event) =>
-                            change({ paymentDate: event.target.value })
-                          }
-                          className={fieldClass(Boolean(errors.paymentDate))}
-                        />
-                        <FieldError id="enrollment-payment-date-error">
-                          {errors.paymentDate}
-                        </FieldError>
-                      </div>
-                    </div>
+                    <MethodAndDate
+                      draft={draft}
+                      errors={errors}
+                      disabled={submitting}
+                      onChange={change}
+                    />
                     <BoletaField
                       draft={draft}
                       errors={errors}
-                      studentCount={lines.length}
+                      studentCount={count}
                       guardianEmail={guardianEmail}
                       disabled={submitting}
                       onChange={change}
@@ -342,13 +394,15 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
                   </div>
                   <div className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-5 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-sm text-[var(--color-text-secondary)]">
-                      {lines.length
+                      {count && prepayment
+                        ? `${PREPAYMENT_NAME} para ${count === 1 ? "1 alumno" : `${count} alumnos`}, en un solo pago.`
+                        : count
                         ? `${lines.length === 1 ? "1 matrícula" : `${lines.length} matrículas`}, saldo completo. Para un abono parcial usa Pago general.`
                         : "Elige al menos un alumno para cobrar."}
                     </p>
                     <button
                       type="submit"
-                      disabled={submitting || family.loading || !lines.length}
+                      disabled={submitting || family.loading || !count}
                       className="min-h-12 w-full shrink-0 whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-6 font-semibold text-white hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50 sm:w-auto"
                     >
                       {submitting

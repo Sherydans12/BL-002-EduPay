@@ -1,0 +1,393 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { ChargeStatus, PaymentSource, Prisma } from '@prisma/client';
+
+import { lockCharges } from '../charges/charge-lock';
+import { todayInChile } from '../common/today-in-chile';
+import { tenantContext } from '../core/tenant/tenant.context';
+import { PrismaService } from '../prisma/prisma.service';
+import {
+  PREPAYMENT_TERMS,
+  prepaymentDueDates,
+  prepaymentOffer,
+  quotePrepayment,
+  type PrepaymentOffer,
+  type PrepaymentQuote,
+} from './annual-prepayment.offer';
+import { RegisterAnnualPrepaymentDto } from './dto/register-annual-prepayment.dto';
+import { PaymentsService } from './payments.service';
+
+type Actor = { id: string; name: string };
+
+type Candidate = {
+  studentId: number;
+  enrollmentId: number;
+  guardianId: number;
+  name: string;
+  feeChargeId: number | null;
+  /** Why the promotion does not apply; null when it does. */
+  reason: string | null;
+  quote: PrepaymentQuote | null;
+};
+
+const enrollmentSelect = {
+  id: true,
+  studentId: true,
+  status: true,
+  financialSetup: true,
+  student: {
+    select: { name: true, status: true, deletedAt: true, guardianId: true },
+  },
+  charges: {
+    where: { deletedAt: null, status: { not: ChargeStatus.CANCELLED } },
+    select: {
+      id: true,
+      amount: true,
+      paidAmount: true,
+      isEnrollmentFee: true,
+      prepaymentId: true,
+    },
+  },
+} satisfies Prisma.EnrollmentSelect;
+
+type EnrollmentRow = Prisma.EnrollmentGetPayload<{
+  select: typeof enrollmentSelect;
+}>;
+
+function clp(amount: number): string {
+  return `$${amount.toLocaleString('es-CL')}`;
+}
+
+function evaluate(enrollment: EnrollmentRow, year: string): Candidate {
+  const { student, charges } = enrollment;
+  const fees = charges.filter(({ isEnrollmentFee }) => isEnrollmentFee);
+  const [fee] = fees;
+  const normalFee = PREPAYMENT_TERMS.enrollmentFeeAmount;
+
+  let reason: string | null = null;
+  if (
+    enrollment.status !== 'ACTIVE' ||
+    student.deletedAt ||
+    student.status !== 'ACTIVE'
+  )
+    reason = `Su matrícula ${year} no está activa.`;
+  else if (charges.some(({ prepaymentId }) => prepaymentId !== null))
+    reason = 'Ya tiene la promoción registrada.';
+  else if (fees.length === 0)
+    reason = `No tiene cargo de matrícula ${year}. Emítelo primero.`;
+  else if (fees.length > 1)
+    reason = `Tiene más de un cargo de matrícula ${year}. Revisa su ficha financiera.`;
+  else if (enrollment.financialSetup !== 'CONFIGURED')
+    reason = `Su plan ${year} no está configurado. Revísalo primero.`;
+  else if (charges.length > 1)
+    reason = `Ya tiene cuotas ${year}. Revisa su plan antes de aplicar la promoción.`;
+  else if (fee.amount !== normalFee)
+    reason = `Su matrícula es de ${clp(fee.amount)} y la promoción exige la normal de ${clp(normalFee)}.`;
+  else if (fee.paidAmount !== 0 && fee.paidAmount !== fee.amount)
+    reason = 'Tiene un abono en la matrícula. Resuélvelo primero.';
+
+  return {
+    studentId: enrollment.studentId,
+    enrollmentId: enrollment.id,
+    guardianId: student.guardianId,
+    name: student.name,
+    feeChargeId: fee?.id ?? null,
+    reason,
+    quote: reason ? null : quotePrepayment(fee.paidAmount === fee.amount),
+  };
+}
+
+/**
+ * "Año completo por adelantado" (ADR-0034): ten monthly charges paid at once
+ * with 7% off, and the enrollment fee at no cost.
+ */
+@Injectable()
+export class AnnualPrepaymentsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly payments: PaymentsService,
+  ) {}
+
+  /** Terms and eligibility shown before confirming. */
+  async preview(academicYearId: number, studentIds: number[]) {
+    const tenantId = this.tenantId();
+    const offer = await this.offerFor(this.prisma, tenantId, academicYearId);
+    if (!offer) return { offer: null, students: [] };
+    const rows = await this.enrollments(
+      this.prisma,
+      tenantId,
+      academicYearId,
+      studentIds,
+    );
+    return {
+      offer: {
+        year: offer.year,
+        deadline: offer.deadline,
+        expired: todayInChile() > offer.deadline,
+        conceptName: offer.concept,
+        monthlyAmount: PREPAYMENT_TERMS.monthlyAmount,
+        installments: PREPAYMENT_TERMS.installments,
+        discountPercent: PREPAYMENT_TERMS.discountPercent,
+      },
+      students: rows.map((row) => {
+        const { studentId, reason, quote } = evaluate(row, offer.year);
+        return { studentId, reason, quote };
+      }),
+    };
+  }
+
+  async register(
+    dto: RegisterAnnualPrepaymentDto,
+    actor: Actor,
+    boletaFileUrl?: string,
+  ) {
+    const tenantId = this.tenantId();
+    if (dto.paymentDate > todayInChile()) {
+      throw new BadRequestException(
+        'La fecha del pago no puede ser posterior a hoy.',
+      );
+    }
+    const boletaNumber = dto.boletaNumber?.trim() || null;
+
+    const groupId = await this.prisma.$transaction(
+      async (tx) => {
+        const offer = await this.offerFor(tx, tenantId, dto.academicYearId);
+        if (!offer) {
+          throw new ConflictException(
+            'La promoción no está habilitada para este año.',
+          );
+        }
+        if (dto.paymentDate > offer.deadline) {
+          throw new ConflictException(
+            `La promoción terminó el ${offer.deadline.split('-').reverse().join('-')}.`,
+          );
+        }
+        const concept = await tx.paymentConcept.findMany({
+          where: {
+            tenantId,
+            name: offer.concept,
+            isActive: true,
+            deletedAt: null,
+          },
+          select: { id: true },
+        });
+        if (concept.length !== 1) {
+          throw new ConflictException(
+            `La promoción necesita un único concepto de pago activo llamado «${offer.concept}».`,
+          );
+        }
+        const conceptId = concept[0].id;
+
+        // The fee is the row every other path touches (desk, Webpay, plan
+        // editor), so locking it and reading again settles who came first.
+        const before = await this.enrollments(
+          tx,
+          tenantId,
+          dto.academicYearId,
+          dto.studentIds,
+        );
+        if (before.length !== dto.studentIds.length) {
+          throw new NotFoundException('Alumno no encontrado en este año.');
+        }
+        await lockCharges(
+          tx,
+          before.flatMap(({ charges }) => charges.map(({ id }) => id)),
+        );
+        const candidates = (
+          await this.enrollments(
+            tx,
+            tenantId,
+            dto.academicYearId,
+            dto.studentIds,
+          )
+        ).map((row) => evaluate(row, offer.year));
+
+        const blocked = candidates.find(({ reason }) => reason);
+        if (blocked) {
+          throw new ConflictException(`${blocked.name}: ${blocked.reason}`);
+        }
+        if (new Set(candidates.map(({ guardianId }) => guardianId)).size > 1) {
+          throw new BadRequestException(
+            'Los alumnos deben tener el mismo apoderado.',
+          );
+        }
+        const totalAmount = candidates.reduce(
+          (total, { quote }) => total + quote!.totalAmount,
+          0,
+        );
+        if (totalAmount !== dto.expectedAmount) {
+          throw new ConflictException(
+            `El total cambió a ${clp(totalAmount)}. Revisa el detalle actualizado antes de confirmar.`,
+          );
+        }
+
+        const paymentDate = new Date(dto.paymentDate);
+        const group = await tx.paymentGroup.create({
+          data: {
+            tenantId,
+            totalAmount,
+            method: dto.method,
+            source: PaymentSource.MANUAL,
+            paymentDate,
+            boletaFileUrl: boletaFileUrl ?? null,
+            boletaNumber,
+            isBoletaPending: !boletaNumber,
+            notes: `Promoción Año completo por adelantado ${offer.year}`,
+          },
+          select: { id: true },
+        });
+
+        for (const {
+          studentId,
+          enrollmentId,
+          feeChargeId,
+          quote,
+        } of candidates) {
+          await this.apply(tx, {
+            tenantId,
+            studentId,
+            enrollmentId,
+            feeChargeId: feeChargeId!,
+            quote: quote!,
+            conceptId,
+            groupId: group.id,
+            method: dto.method,
+            paymentDate,
+            offer,
+            actor,
+          });
+        }
+        return group.id;
+      },
+      { timeout: 30_000 },
+    );
+
+    return this.payments.completeRegisteredGroup(groupId);
+  }
+
+  private async apply(
+    tx: Prisma.TransactionClient,
+    input: {
+      tenantId: string;
+      studentId: number;
+      enrollmentId: number;
+      feeChargeId: number;
+      quote: PrepaymentQuote;
+      conceptId: number;
+      groupId: number;
+      method: RegisterAnnualPrepaymentDto['method'];
+      paymentDate: Date;
+      offer: PrepaymentOffer;
+      actor: Actor;
+    },
+  ): Promise<void> {
+    const { tenantId, studentId, enrollmentId, quote, conceptId } = input;
+    const prepayment = await tx.annualPrepayment.create({
+      data: {
+        tenantId,
+        studentId,
+        enrollmentId,
+        paymentGroupId: input.groupId,
+        monthlyAmount: PREPAYMENT_TERMS.monthlyAmount,
+        installments: PREPAYMENT_TERMS.installments,
+        discountAmount: quote.discountAmount,
+        enrollmentFeeAmount: quote.enrollmentFeeAmount,
+        enrollmentFeeCredited: quote.enrollmentFeeCredited,
+        paidAmount: quote.totalAmount,
+        createdById: input.actor.id,
+        createdByName: input.actor.name,
+      },
+      select: { id: true },
+    });
+
+    await tx.charge.createMany({
+      data: prepaymentDueDates(input.offer.year).map((dueDate) => ({
+        tenantId,
+        studentId,
+        enrollmentId,
+        conceptId,
+        amount: quote.installmentAmount,
+        paidAmount: quote.installmentAmount,
+        status: ChargeStatus.PAID,
+        dueDate: new Date(dueDate),
+        prepaymentId: prepayment.id,
+      })),
+    });
+    const installments = await tx.charge.findMany({
+      where: { tenantId, prepaymentId: prepayment.id },
+      orderBy: { dueDate: 'asc' },
+      select: { id: true },
+    });
+    await tx.payment.createMany({
+      data: installments.map(({ id }) => ({
+        tenantId,
+        amount: quote.installmentAmount,
+        method: input.method,
+        source: PaymentSource.MANUAL,
+        paymentDate: input.paymentDate,
+        studentId,
+        conceptId,
+        chargeId: id,
+        paymentGroupId: input.groupId,
+      })),
+    });
+
+    // A fee already paid keeps its amount, payment and receipt.
+    await tx.charge.update({
+      where: { id: input.feeChargeId },
+      data: {
+        prepaymentId: prepayment.id,
+        ...(quote.enrollmentFeeCredited
+          ? {}
+          : { amount: 0, paidAmount: 0, status: ChargeStatus.PAID }),
+      },
+    });
+  }
+
+  private async offerFor(
+    client: Prisma.TransactionClient,
+    tenantId: string,
+    academicYearId: number,
+  ): Promise<PrepaymentOffer | null> {
+    const offer = prepaymentOffer(tenantId);
+    if (!offer) return null;
+    const year = await client.academicYear.findFirst({
+      where: {
+        id: academicYearId,
+        tenantId,
+        label: offer.year,
+        status: { in: ['DRAFT', 'ACTIVE'] },
+      },
+      select: { id: true },
+    });
+    return year ? offer : null;
+  }
+
+  private enrollments(
+    client: Prisma.TransactionClient,
+    tenantId: string,
+    academicYearId: number,
+    studentIds: number[],
+  ) {
+    return client.enrollment.findMany({
+      where: { tenantId, academicYearId, studentId: { in: studentIds } },
+      orderBy: { id: 'asc' },
+      select: enrollmentSelect,
+    });
+  }
+
+  private tenantId(): string {
+    const tenantId = tenantContext.getStore()?.tenantId;
+    if (!tenantId) {
+      throw new ForbiddenException(
+        'Selecciona un colegio para usar la promoción.',
+      );
+    }
+    return tenantId;
+  }
+}

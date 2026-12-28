@@ -48,6 +48,7 @@ import type {
   StudentWithdrawal,
 } from "@/lib/api";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
+import { isCoveredFee, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import {
   PaymentReceiptModal,
@@ -56,6 +57,7 @@ import {
 import { EditStudentFinancialDialog } from "./EditStudentFinancialDialog";
 import { EditGuardianFinancialDialog } from "./EditGuardianFinancialDialog";
 import { RegisterWithdrawalDialog } from "./RegisterWithdrawalDialog";
+import { PrepaymentHistory } from "./PrepaymentHistory";
 import { WithdrawalHistory } from "./WithdrawalHistory";
 
 type Movement =
@@ -139,7 +141,7 @@ function buildMovements(
       sortKind: 0,
       kind: "charge" as const,
       date: charge.dueDate,
-      description: charge.concept?.name ?? "Cuota / Arancel",
+      description: `${charge.concept?.name ?? "Cuota / Arancel"}${isCoveredFee(charge) ? ` · cubierta por la promoción ${PREPAYMENT_NAME}` : ""}`,
       debit: charge.amount,
       credit: null,
       status: charge.status,
@@ -588,6 +590,7 @@ export default function StudentFinancialStatementPage() {
       </div>
 
       <WithdrawalHistory withdrawals={withdrawals} />
+      <PrepaymentHistory prepayments={statement?.prepayments ?? []} />
 
       {/* Tarjetas de Resumen Financiero (KPIs) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -998,7 +1001,7 @@ export default function StudentFinancialStatementPage() {
                           }
                           className="text-[10px]"
                         >
-                          {isCancelled ? "Anulada" : isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
+                          {isCancelled ? "Anulada" : isCoveredFee(charge) ? "Cubierta" : isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
                         </Badge>
                       </div>
 
@@ -1031,6 +1034,16 @@ export default function StudentFinancialStatementPage() {
                           </span>
                         </div>
                       </div>
+
+                      {charge.prepaymentId && (
+                        <p className="pt-2 text-xs text-emerald-300">
+                          {isCoveredFee(charge)
+                            ? `Sin costo por la promoción ${PREPAYMENT_NAME}.`
+                            : charge.isEnrollmentFee
+                              ? `Descontada en la promoción ${PREPAYMENT_NAME}.`
+                              : `Pagada con la promoción ${PREPAYMENT_NAME}.`}
+                        </p>
+                      )}
 
                       {isCancelled && charge.notes && (
                         <p className="whitespace-pre-line pt-2 text-xs text-[var(--color-text-secondary)]">{charge.notes}</p>

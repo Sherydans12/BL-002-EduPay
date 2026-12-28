@@ -23,6 +23,7 @@ const E2E_PERMISSIONS = [
 
 export async function resetE2eDatabase(prisma: PrismaService): Promise<void> {
   await prisma.payment.deleteMany();
+  await prisma.annualPrepayment.deleteMany();
   await prisma.paymentGroup.deleteMany();
   await prisma.charge.deleteMany();
   await prisma.enrollment.deleteMany();

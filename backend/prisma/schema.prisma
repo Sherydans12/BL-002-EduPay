@@ -124,6 +124,7 @@ model Tenant {
   notificationLogs   NotificationLog[]
   sentCommunications SentCommunication[]
   studentWithdrawals StudentWithdrawal[]
+  annualPrepayments  AnnualPrepayment[]
   emailConfig        TenantEmailConfig?
   canonicalMapping   TenantCanonicalMapping?
   academicFinancialProjections AcademicFinancialProjection[]
@@ -220,6 +221,7 @@ model Student {
   charges                    Charge[]
   enrollments                Enrollment[]
   withdrawals                StudentWithdrawal[]
+  annualPrepayments  AnnualPrepayment[]
   notificationLogs           NotificationLog[]
   createdAt                  DateTime             @default(now())
   updatedAt                  DateTime             @updatedAt
@@ -277,6 +279,7 @@ model PaymentGroup {
   source            PaymentSource     @default(MANUAL)
   isBoletaPending   Boolean           @default(false)
   payments          Payment[]
+  prepayments       AnnualPrepayment[]
   notificationLogs  NotificationLog[]
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
@@ -343,6 +346,10 @@ model Charge {
   amount     Int
   paidAmount Int            @default(0)
   isEnrollmentFee Boolean   @default(false)
+  /// Set on the monthly charges the annual prepayment created and on the
+  /// enrollment fee it covers (amount 0) or credits (ADR-0034).
+  prepaymentId Int?
+  prepayment   AnnualPrepayment? @relation(fields: [prepaymentId], references: [id])
   dueDate    DateTime
   status     ChargeStatus   @default(PENDING)
   notes      String?
@@ -353,6 +360,7 @@ model Charge {
 
   @@index([tenantId])
   @@index([enrollmentId])
+  @@index([prepaymentId])
   @@map("charges")
 }
 
@@ -377,6 +385,41 @@ model StudentWithdrawal {
 
   @@index([tenantId, studentId, createdAt])
   @@map("student_withdrawals")
+}
+
+/// "Año completo por adelantado" of one student (ADR-0034). Rows are never
+/// deleted: voiding the payment sets the revoked fields.
+model AnnualPrepayment {
+  id                    Int          @id @default(autoincrement())
+  tenantId              String
+  tenant                Tenant       @relation(fields: [tenantId], references: [id])
+  studentId             Int
+  student               Student      @relation(fields: [studentId], references: [id])
+  enrollmentId          Int
+  enrollment            Enrollment   @relation(fields: [enrollmentId], references: [id])
+  paymentGroupId        Int
+  paymentGroup          PaymentGroup @relation(fields: [paymentGroupId], references: [id])
+  /// Terms applied, copied by value.
+  monthlyAmount         Int
+  installments          Int
+  discountAmount        Int
+  enrollmentFeeAmount   Int
+  /// Enrollment fee already paid that was deducted from the total.
+  enrollmentFeeCredited Int
+  /// Money received with this payment.
+  paidAmount            Int
+  charges               Charge[]
+  createdById           String
+  createdByName         String       @db.VarChar(200)
+  createdAt             DateTime     @default(now())
+  revokedAt             DateTime?
+  revokedById           String?
+  revokedByName         String?      @db.VarChar(200)
+
+  @@index([tenantId, studentId])
+  @@index([enrollmentId])
+  @@index([paymentGroupId])
+  @@map("annual_prepayments")
 }
 
 /// An academic year of the tenant. Académico owns years (ADR-0025); BL keeps
@@ -421,6 +464,7 @@ model Enrollment {
   /// Académico CourseEnrollment.id once the projection write mode links it.
   canonicalEnrollmentId String?              @db.Uuid
   charges               Charge[]
+  prepayments           AnnualPrepayment[]
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 

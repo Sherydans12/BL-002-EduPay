@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ChargeStatus, Prisma } from '@prisma/client';
 
+import { todayInChile } from '../common/today-in-chile';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { PrismaService } from '../prisma/prisma.service';
 import { RegisterWithdrawalDto } from './dto/register-withdrawal.dto';
@@ -37,13 +38,6 @@ const chargeSelect = {
     select: { academicYear: { select: { label: true, startDate: true } } },
   },
 } satisfies Prisma.ChargeSelect;
-
-/** Civil date in Chile: the server may already be on the next UTC day. */
-function todayInChile(): string {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Santiago',
-  }).format(new Date());
-}
 
 /**
  * Financial side of a student's withdrawal (ADR-0032). It cancels the unpaid

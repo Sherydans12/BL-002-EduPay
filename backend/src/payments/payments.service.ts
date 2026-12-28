@@ -31,6 +31,10 @@ import { FilterPaymentsDto } from './dto/filter-payments.dto';
 import { MarkChargePaidDto } from './dto/mark-charge-paid.dto';
 import { UpdatePaymentGroupDto } from './dto/update-payment-group.dto';
 import {
+  lockGroupCharges,
+  revokePrepayments,
+} from './annual-prepayment.revoke';
+import {
   buildSafeBoletaFilename,
   isExternalBoletaUrl,
   resolveVerifiedLocalBoletaFile,
@@ -50,6 +54,8 @@ const paymentLineInclude = {
   concept: true,
   charge: {
     select: {
+      isEnrollmentFee: true,
+      prepaymentId: true,
       enrollment: {
         select: {
           academicYearId: true,
@@ -435,6 +441,16 @@ export class PaymentsService implements OnModuleInit {
     }
 
     return result;
+  }
+
+  /** Reads a group registered elsewhere and sends its receipt when complete. */
+  async completeRegisteredGroup(id: number) {
+    const group = await this.prisma.paymentGroup.findUniqueOrThrow({
+      where: { id },
+      include: paymentGroupInclude,
+    });
+    if (group.boletaNumber) this.sendBoletaNotifications(group);
+    return group;
   }
 
   async markChargePaid(chargeId: number, dto: MarkChargePaidDto) {
@@ -972,7 +988,7 @@ export class PaymentsService implements OnModuleInit {
     );
   }
 
-  async removeGroup(id: number) {
+  async removeGroup(id: number, actor: { id: string; name: string }) {
     return this.prisma.$transaction(async (tx) => {
       const group = await tx.paymentGroup.findFirst({
         where: { id, deletedAt: null },
@@ -988,11 +1004,10 @@ export class PaymentsService implements OnModuleInit {
         throw new NotFoundException(`PaymentGroup #${id} not found`);
       }
 
-      await lockCharges(
-        tx,
-        group.payments.map((payment) => payment.chargeId),
-      );
+      const chargeIds = group.payments.map((payment) => payment.chargeId);
+      await lockGroupCharges(tx, id, chargeIds);
       const deletedAt = new Date();
+      await revokePrepayments(tx, id, chargeIds, actor, deletedAt);
 
       const updatedGroup = await tx.paymentGroup.update({
         where: { id },
@@ -1004,10 +1019,7 @@ export class PaymentsService implements OnModuleInit {
         data: { deletedAt },
       });
 
-      await this.recalculateCharges(
-        tx,
-        group.payments.map((payment) => payment.chargeId),
-      );
+      await this.recalculateCharges(tx, chargeIds);
 
       return updatedGroup;
     });
