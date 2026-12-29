@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
 import { chargesApi, conceptsApi, paymentsApi, studentsApi } from "@/lib/api";
+import { compareCourseNames } from "@/lib/course-order";
 import type {
   ChargeStatus,
   Course,
@@ -223,7 +224,7 @@ export default function FinancialSetupRadarPage() {
   const courses = useMemo(
     () => [...new Map(students.flatMap((student) => student.course
       ? [[student.course.id, student.course] as [number, Course]]
-      : [])).values()].sort((a, b) => a.name.localeCompare(b.name, "es-CL")),
+      : [])).values()].sort((a, b) => compareCourseNames(a.name, b.name)),
     [students],
   );
 
@@ -447,9 +448,9 @@ export default function FinancialSetupRadarPage() {
     });
 
     return [...visibleStudents].sort((a, b) => {
-      const courseCompare = (a.course?.name ?? "").localeCompare(
+      const courseCompare = compareCourseNames(
+        a.course?.name ?? "",
         b.course?.name ?? "",
-        "es-CL",
       );
       if (courseCompare !== 0) return courseCompare;
       return a.name.localeCompare(b.name, "es-CL");

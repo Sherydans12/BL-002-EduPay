@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import * as exceljs from 'exceljs';
+import { compareCourseNames } from '../common/courses/course-order';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaymentsService } from '../payments/payments.service';
 import { FilterPaymentsDto } from '../payments/dto/filter-payments.dto';
@@ -248,6 +249,8 @@ export class ReportsService {
     let totalAlDia = 0;
     let totalMorosos = 0;
     let totalSaldoAFavor = 0;
+
+    courses.sort((a, b) => compareCourseNames(a.name, b.name));
 
     for (const course of courses) {
       const studentItems: StudentMatrixItem[] = [];
