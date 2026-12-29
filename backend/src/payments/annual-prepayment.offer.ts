@@ -2,12 +2,16 @@ import { Logger } from '@nestjs/common';
 
 /**
  * "Año completo por adelantado" (ADR-0034). The amounts are part of the code
- * on purpose: nobody can send or configure a different discount.
+ * on purpose: the operator only picks the percentage of a sibling, within
+ * these limits, and never sends an amount.
  */
 export const PREPAYMENT_TERMS = {
   monthlyAmount: 240_000,
   installments: 10,
   discountPercent: 7,
+  /** Limits of the special discount for families with several children. */
+  minDiscountPercent: 1,
+  maxDiscountPercent: 50,
   enrollmentFeeAmount: 240_000,
   /** March to December, due on the 5th. */
   firstMonth: 3,
@@ -16,6 +20,7 @@ export const PREPAYMENT_TERMS = {
 
 export type PrepaymentQuote = {
   normalAnnualAmount: number;
+  discountPercent: number;
   discountAmount: number;
   enrollmentFeeAmount: number;
   /** Enrollment fee already paid, deducted from the total. */
@@ -24,12 +29,26 @@ export type PrepaymentQuote = {
   totalAmount: number;
 };
 
+/** Up to two decimals, so every monthly charge stays in whole pesos. */
+export function isDiscountPercent(value: number): boolean {
+  const { minDiscountPercent, maxDiscountPercent } = PREPAYMENT_TERMS;
+  return (
+    value >= minDiscountPercent &&
+    value <= maxDiscountPercent &&
+    Number(value.toFixed(2)) === value
+  );
+}
+
 /** What one student pays; `feePaid` when the enrollment fee is settled. */
-export function quotePrepayment(feePaid: boolean): PrepaymentQuote {
-  const { monthlyAmount, installments, discountPercent, enrollmentFeeAmount } =
-    PREPAYMENT_TERMS;
+export function quotePrepayment(
+  feePaid: boolean,
+  discountPercent: number = PREPAYMENT_TERMS.discountPercent,
+): PrepaymentQuote {
+  const { monthlyAmount, installments, enrollmentFeeAmount } = PREPAYMENT_TERMS;
   const normalAnnualAmount = monthlyAmount * installments;
-  const discountAmount = (normalAnnualAmount * discountPercent) / 100;
+  // Hundredths of a percent: 8.2 * 100 is not exact in floating point.
+  const discountAmount =
+    (normalAnnualAmount * Math.round(discountPercent * 100)) / 10_000;
   const enrollmentFeeCredited = feePaid ? enrollmentFeeAmount : 0;
   const totalAmount =
     normalAnnualAmount - discountAmount - enrollmentFeeCredited;
@@ -38,6 +57,7 @@ export function quotePrepayment(feePaid: boolean): PrepaymentQuote {
     throw new Error('The prepayment terms do not split into whole pesos.');
   return {
     normalAnnualAmount,
+    discountPercent,
     discountAmount,
     enrollmentFeeAmount,
     enrollmentFeeCredited,

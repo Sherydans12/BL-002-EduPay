@@ -1,4 +1,5 @@
 import {
+  isDiscountPercent,
   prepaymentDueDates,
   prepaymentOffer,
   quotePrepayment,
@@ -8,6 +9,7 @@ describe('annual prepayment terms', () => {
   it('charges ten installments of 223.200 and waives the enrollment fee', () => {
     expect(quotePrepayment(false)).toEqual({
       normalAnnualAmount: 2_400_000,
+      discountPercent: 7,
       discountAmount: 168_000,
       enrollmentFeeAmount: 240_000,
       enrollmentFeeCredited: 0,
@@ -22,6 +24,29 @@ describe('annual prepayment terms', () => {
       installmentAmount: 199_200,
       totalAmount: 1_992_000,
     });
+  });
+
+  it.each([
+    [10, 240_000, 2_160_000],
+    [15, 360_000, 2_040_000],
+    [8.2, 196_800, 2_203_200],
+    [12.35, 296_400, 2_103_600],
+    [50, 1_200_000, 1_200_000],
+  ])('applies a sibling discount of %s%%', (percent, discount, total) => {
+    const quote = quotePrepayment(false, percent);
+    expect(quote).toMatchObject({
+      discountPercent: percent,
+      discountAmount: discount,
+      totalAmount: total,
+    });
+    expect(quote.installmentAmount * 10).toBe(total);
+  });
+
+  it('limits the sibling discount and its decimals', () => {
+    for (const valid of [1, 7, 8.2, 12.35, 50])
+      expect(isDiscountPercent(valid)).toBe(true);
+    for (const invalid of [0, 0.5, -10, 50.01, 100, 12.345, NaN, Infinity])
+      expect(isDiscountPercent(invalid)).toBe(false);
   });
 
   it('bills from March to December on the 5th', () => {

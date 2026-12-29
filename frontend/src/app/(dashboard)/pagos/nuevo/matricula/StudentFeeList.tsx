@@ -1,9 +1,16 @@
 import Link from "next/link";
-import { isCoveredFee, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
+import type { PrepaymentOffer } from "@/lib/api";
+import {
+  isCoveredFee,
+  parseDiscount,
+  PREPAYMENT_NAME,
+  type DiscountChoice,
+} from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 import { todayInChile } from "@/lib/enrollment-fee";
 import { formatPaymentDate } from "@/lib/format-payment-date";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
+import { SiblingDiscount } from "./SiblingDiscount";
 import type { FamilyRow } from "./use-family-fees";
 
 function paidDetail({ payment }: Extract<FamilyRow["fee"], { state: "PAID" }>) {
@@ -107,16 +114,22 @@ export function StudentFeeList({
   yearLabel,
   selected,
   prepayment,
+  offer,
+  discounts,
   disabled,
   onToggle,
+  onDiscount,
 }: {
   rows: FamilyRow[];
   yearLabel: string;
   selected: ReadonlySet<number>;
   /** Muestra lo que cada alumno paga con la promoción anual. */
   prepayment: boolean;
+  offer: PrepaymentOffer | null;
+  discounts: ReadonlyMap<number, DiscountChoice>;
   disabled: boolean;
   onToggle: (studentId: number) => void;
+  onDiscount: (studentId: number, choice: DiscountChoice) => void;
 }) {
   return (
     <ul className="divide-y divide-[var(--color-border)]">
@@ -124,8 +137,14 @@ export function StudentFeeList({
         const { student, fee, otherDebt } = row;
         const quote = prepayment ? row.prepayment?.quote : null;
         const payable = prepayment ? Boolean(quote) : fee.state === "PAYABLE";
+        const choice = discounts.get(student.id);
+        // Sin un descuento válido no hay monto que mostrar.
+        const incomplete =
+          offer && choice && parseDiscount(offer, choice.text) === null;
         const amount = prepayment
-          ? quote?.totalAmount
+          ? incomplete
+            ? undefined
+            : quote?.totalAmount
           : fee.state === "PAYABLE"
             ? fee.balance
             : fee.state === "PAID"
@@ -166,7 +185,21 @@ export function StudentFeeList({
                 )}
               </div>
               {prepayment ? (
-                <PrepaymentStatus row={row} yearLabel={yearLabel} />
+                <>
+                  <PrepaymentStatus row={row} yearLabel={yearLabel} />
+                  {offer &&
+                    (choice || (quote && row.prepayment?.hasSibling)) && (
+                      <SiblingDiscount
+                        studentId={student.id}
+                        studentName={student.name}
+                        offer={offer}
+                        choice={choice}
+                        isNew={!row.previousMonthly}
+                        disabled={disabled}
+                        onChange={(next) => onDiscount(student.id, next)}
+                      />
+                    )}
+                </>
               ) : (
                 <FeeStatus row={row} yearLabel={yearLabel} />
               )}

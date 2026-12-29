@@ -99,10 +99,13 @@ describe('Annual prepayment (e2e)', () => {
     for (const [name, value] of Object.entries(all)) req.field(name, value);
     return req;
   };
-  const preview = (studentIds: number[], token?: string) =>
+  const preview = (studentIds: number[], token?: string, percents?: number[]) =>
     api()
       .get(`${url}/${yearId}`)
-      .query({ studentIds: studentIds.join(',') })
+      .query({
+        studentIds: studentIds.join(','),
+        ...(percents && { discountPercents: percents.join(',') }),
+      })
       .set(bearer(token));
   const removeGroup = (id: number) =>
     api().delete(`/api/payments/groups/${id}`).set(bearer());
@@ -356,6 +359,130 @@ describe('Annual prepayment (e2e)', () => {
     expect(await prisma.annualPrepayment.count()).toBe(2);
     expect((await feeOf(first.id)).amount).toBe(0);
     expect((await feeOf(second.id)).amount).toBe(FEE);
+  });
+
+  it('applies 15% to the second child and records exactly $4.272.000', async () => {
+    const first = await issueFee(ctx.studentId);
+    const second = await issueFee(ctx.student2Id);
+    // Not in enrollment order: each percentage follows its student.
+    const ids = [ctx.student2Id, ctx.studentId];
+    const shown = await preview(ids, undefined, [15, 7]).expect(200);
+    expect(shown.body.data.offer).toMatchObject({
+      discountPercent: 7,
+      minDiscountPercent: 1,
+      maxDiscountPercent: 50,
+    });
+    const quotes = Object.fromEntries(
+      shown.body.data.students.map(
+        (item: { studentId: number; hasSibling: boolean; quote: object }) => [
+          item.studentId,
+          item,
+        ],
+      ),
+    );
+    expect(quotes[ctx.studentId]).toMatchObject({
+      hasSibling: true,
+      quote: { discountPercent: 7, totalAmount: TOTAL },
+    });
+    expect(quotes[ctx.student2Id]).toMatchObject({
+      hasSibling: true,
+      quote: {
+        discountPercent: 15,
+        discountAmount: 360_000,
+        installmentAmount: 204_000,
+        totalAmount: 2_040_000,
+      },
+    });
+
+    // The total of another discount never registers.
+    await apply(ids, 4_272_000).expect(409);
+    await apply(ids, 4_464_000, { discountPercents: '[15,7]' }).expect(409);
+    await nothingRegistered();
+
+    const res = await apply(ids, 4_272_000, {
+      discountPercents: '[15,7]',
+    }).expect(201);
+    expect(res.body.data.totalAmount).toBe(4_272_000);
+    const sum = await prisma.payment.aggregate({ _sum: { amount: true } });
+    expect(sum._sum.amount).toBe(4_272_000);
+    const records = await prisma.annualPrepayment.findMany({
+      orderBy: { discountAmount: 'asc' },
+    });
+    expect(records).toMatchObject([
+      {
+        studentId: ctx.studentId,
+        discountAmount: 168_000,
+        paidAmount: TOTAL,
+      },
+      {
+        studentId: ctx.student2Id,
+        discountAmount: 360_000,
+        paidAmount: 2_040_000,
+        createdByName: 'E2E Tester',
+      },
+    ]);
+    expect(
+      await prisma.charge.count({
+        where: { prepaymentId: records[1].id, amount: 204_000, status: 'PAID' },
+      }),
+    ).toBe(10);
+
+    await removeGroup(res.body.data.id).expect(200);
+    for (const { id } of [first, second])
+      expect(await feeOf(id)).toMatchObject({ amount: FEE, paidAmount: 0 });
+  });
+
+  it('gives a sibling discount to one child paid on its own', async () => {
+    const fee = await issueFee(ctx.student2Id);
+    await payFee(ctx.student2Id, fee.id).expect(201);
+    await apply([ctx.student2Id], 2_160_000 - FEE, {
+      discountPercents: '[10]',
+    }).expect(201);
+    const sum = await prisma.payment.aggregate({ _sum: { amount: true } });
+    expect(sum._sum.amount).toBe(2_160_000);
+  });
+
+  it('rejects a sibling discount outside the limits or without a sibling', async () => {
+    await issueFee(ctx.studentId);
+    for (const discountPercents of [
+      '[0]',
+      '[50.01]',
+      '[12.345]',
+      '[-15]',
+      '["x"]',
+      '[15,7]',
+      '[]',
+      'quince',
+    ])
+      await apply([ctx.studentId], 2_040_000, { discountPercents }).expect(400);
+    await preview([ctx.studentId], undefined, [80]).expect(400);
+
+    const sibling = { where: { id: enrollments[ctx.student2Id] } };
+    await prisma.enrollment.update({
+      ...sibling,
+      data: { status: 'INACTIVE' },
+    });
+    try {
+      const shown = await preview([ctx.studentId], undefined, [15]).expect(200);
+      expect(shown.body.data.students[0]).toMatchObject({
+        hasSibling: false,
+        quote: null,
+      });
+      const res = await apply([ctx.studentId], 2_040_000, {
+        discountPercents: '[15]',
+      }).expect(409);
+      expect(res.body.message).toContain('otro hijo');
+      await nothingRegistered();
+      // The promotion itself does not need a sibling.
+      await apply([ctx.studentId], TOTAL, { discountPercents: '[7]' }).expect(
+        201,
+      );
+    } finally {
+      await prisma.enrollment.update({
+        ...sibling,
+        data: { status: 'ACTIVE' },
+      });
+    }
   });
 
   it('completes a pending receipt later', async () => {

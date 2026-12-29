@@ -371,6 +371,7 @@ export interface Charge {
 /** Montos de la promoción para un alumno; los calcula el servidor (ADR-0034). */
 export interface PrepaymentQuote {
   normalAnnualAmount: number;
+  discountPercent: number;
   discountAmount: number;
   enrollmentFeeAmount: number;
   enrollmentFeeCredited: number;
@@ -386,12 +387,17 @@ export interface PrepaymentOffer {
   monthlyAmount: number;
   installments: number;
   discountPercent: number;
+  /** Límites del descuento especial por hermanos. */
+  minDiscountPercent: number;
+  maxDiscountPercent: number;
 }
 
 export interface PrepaymentPreview {
   offer: PrepaymentOffer | null;
   students: Array<{
     studentId: number;
+    /** Otro hijo del apoderado está matriculado en el año. */
+    hasSibling: boolean;
     reason: string | null;
     quote: PrepaymentQuote | null;
   }>;
@@ -919,13 +925,21 @@ export const paymentsApi = {
       method: "POST",
       body: formData,
     }),
-  previewAnnualPrepayment: (academicYearId: number, studentIds: number[]) =>
+  /** `discountPercents` sigue el orden de `studentIds`; sin él rige el de la promoción. */
+  previewAnnualPrepayment: (
+    academicYearId: number,
+    studentIds: number[],
+    discountPercents?: number[],
+  ) =>
     request<PrepaymentPreview>(
-      `/payments/annual-prepayment/${academicYearId}?studentIds=${studentIds.join(",")}`,
+      `/payments/annual-prepayment/${academicYearId}?studentIds=${studentIds.join(",")}${
+        discountPercents ? `&discountPercents=${discountPercents.join(",")}` : ""
+      }`,
     ),
   registerAnnualPrepayment: (data: {
     academicYearId: number;
     studentIds: number[];
+    discountPercents: number[];
     expectedAmount: number;
     method: PaymentMethod;
     paymentDate: string;
@@ -935,6 +949,7 @@ export const paymentsApi = {
     const fd = new FormData();
     fd.append("academicYearId", String(data.academicYearId));
     fd.append("studentIds", JSON.stringify(data.studentIds));
+    fd.append("discountPercents", JSON.stringify(data.discountPercents));
     fd.append("expectedAmount", String(data.expectedAmount));
     fd.append("regularFeeConfirmed", "true");
     fd.append("method", data.method);

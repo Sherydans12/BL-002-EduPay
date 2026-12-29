@@ -12,6 +12,7 @@ import { todayInChile } from '../common/today-in-chile';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  isDiscountPercent,
   PREPAYMENT_TERMS,
   prepaymentDueDates,
   prepaymentOffer,
@@ -30,6 +31,8 @@ type Candidate = {
   guardianId: number;
   name: string;
   feeChargeId: number | null;
+  /** Has a sibling enrolled in the year, so another discount is possible. */
+  hasSibling: boolean;
   /** Why the promotion does not apply; null when it does. */
   reason: string | null;
   quote: PrepaymentQuote | null;
@@ -63,7 +66,27 @@ function clp(amount: number): string {
   return `$${amount.toLocaleString('es-CL')}`;
 }
 
-function evaluate(enrollment: EnrollmentRow, year: string): Candidate {
+/** Discount of each student; without a list everyone gets the promotion's. */
+function discountsByStudent(
+  studentIds: number[],
+  percents?: number[],
+): Map<number, number> {
+  if (!percents) return new Map();
+  if (percents.length !== studentIds.length)
+    throw new BadRequestException('Falta el descuento de un alumno.');
+  if (!percents.every(isDiscountPercent))
+    throw new BadRequestException(
+      `El descuento debe estar entre ${PREPAYMENT_TERMS.minDiscountPercent}% y ${PREPAYMENT_TERMS.maxDiscountPercent}%, con dos decimales como máximo.`,
+    );
+  return new Map(studentIds.map((id, index) => [id, percents[index]]));
+}
+
+function evaluate(
+  enrollment: EnrollmentRow,
+  year: string,
+  hasSibling: boolean,
+  discountPercent: number = PREPAYMENT_TERMS.discountPercent,
+): Candidate {
   const { student, charges } = enrollment;
   const fees = charges.filter(({ isEnrollmentFee }) => isEnrollmentFee);
   const [fee] = fees;
@@ -90,6 +113,8 @@ function evaluate(enrollment: EnrollmentRow, year: string): Candidate {
     reason = `Su matrícula es de ${clp(fee.amount)} y la promoción exige la normal de ${clp(normalFee)}.`;
   else if (fee.paidAmount !== 0 && fee.paidAmount !== fee.amount)
     reason = 'Tiene un abono en la matrícula. Resuélvelo primero.';
+  else if (!hasSibling && discountPercent !== PREPAYMENT_TERMS.discountPercent)
+    reason = `El descuento de hermanos exige otro hijo del apoderado con matrícula ${year} activa.`;
 
   return {
     studentId: enrollment.studentId,
@@ -97,14 +122,18 @@ function evaluate(enrollment: EnrollmentRow, year: string): Candidate {
     guardianId: student.guardianId,
     name: student.name,
     feeChargeId: fee?.id ?? null,
+    hasSibling,
     reason,
-    quote: reason ? null : quotePrepayment(fee.paidAmount === fee.amount),
+    quote: reason
+      ? null
+      : quotePrepayment(fee.paidAmount === fee.amount, discountPercent),
   };
 }
 
 /**
  * "Año completo por adelantado" (ADR-0034): ten monthly charges paid at once
- * with 7% off, and the enrollment fee at no cost.
+ * with 7% off, or the discount agreed for a sibling, and the enrollment fee at
+ * no cost.
  */
 @Injectable()
 export class AnnualPrepaymentsService {
@@ -114,15 +143,22 @@ export class AnnualPrepaymentsService {
   ) {}
 
   /** Terms and eligibility shown before confirming. */
-  async preview(academicYearId: number, studentIds: number[]) {
+  async preview(
+    academicYearId: number,
+    studentIds: number[],
+    discountPercents?: number[],
+  ) {
     const tenantId = this.tenantId();
+    const discounts = discountsByStudent(studentIds, discountPercents);
     const offer = await this.offerFor(this.prisma, tenantId, academicYearId);
     if (!offer) return { offer: null, students: [] };
-    const rows = await this.enrollments(
+    const candidates = await this.candidates(
       this.prisma,
       tenantId,
       academicYearId,
       studentIds,
+      offer.year,
+      discounts,
     );
     return {
       offer: {
@@ -133,11 +169,15 @@ export class AnnualPrepaymentsService {
         monthlyAmount: PREPAYMENT_TERMS.monthlyAmount,
         installments: PREPAYMENT_TERMS.installments,
         discountPercent: PREPAYMENT_TERMS.discountPercent,
+        minDiscountPercent: PREPAYMENT_TERMS.minDiscountPercent,
+        maxDiscountPercent: PREPAYMENT_TERMS.maxDiscountPercent,
       },
-      students: rows.map((row) => {
-        const { studentId, reason, quote } = evaluate(row, offer.year);
-        return { studentId, reason, quote };
-      }),
+      students: candidates.map(({ studentId, hasSibling, reason, quote }) => ({
+        studentId,
+        hasSibling,
+        reason,
+        quote,
+      })),
     };
   }
 
@@ -152,6 +192,7 @@ export class AnnualPrepaymentsService {
         'La fecha del pago no puede ser posterior a hoy.',
       );
     }
+    const discounts = discountsByStudent(dto.studentIds, dto.discountPercents);
     const boletaNumber = dto.boletaNumber?.trim() || null;
 
     const groupId = await this.prisma.$transaction(
@@ -198,14 +239,14 @@ export class AnnualPrepaymentsService {
           tx,
           before.flatMap(({ charges }) => charges.map(({ id }) => id)),
         );
-        const candidates = (
-          await this.enrollments(
-            tx,
-            tenantId,
-            dto.academicYearId,
-            dto.studentIds,
-          )
-        ).map((row) => evaluate(row, offer.year));
+        const candidates = await this.candidates(
+          tx,
+          tenantId,
+          dto.academicYearId,
+          dto.studentIds,
+          offer.year,
+          discounts,
+        );
 
         const blocked = candidates.find(({ reason }) => reason);
         if (blocked) {
@@ -366,6 +407,47 @@ export class AnnualPrepaymentsService {
       select: { id: true },
     });
     return year ? offer : null;
+  }
+
+  private async candidates(
+    client: Prisma.TransactionClient,
+    tenantId: string,
+    academicYearId: number,
+    studentIds: number[],
+    year: string,
+    discounts: ReadonlyMap<number, number>,
+  ): Promise<Candidate[]> {
+    const rows = await this.enrollments(
+      client,
+      tenantId,
+      academicYearId,
+      studentIds,
+    );
+    const family = await client.enrollment.findMany({
+      where: {
+        tenantId,
+        academicYearId,
+        status: 'ACTIVE',
+        student: {
+          guardianId: { in: rows.map(({ student }) => student.guardianId) },
+          status: 'ACTIVE',
+          deletedAt: null,
+        },
+      },
+      select: { studentId: true, student: { select: { guardianId: true } } },
+    });
+    return rows.map((row) =>
+      evaluate(
+        row,
+        year,
+        family.some(
+          ({ studentId, student }) =>
+            studentId !== row.studentId &&
+            student.guardianId === row.student.guardianId,
+        ),
+        discounts.get(row.studentId),
+      ),
+    );
   }
 
   private enrollments(
