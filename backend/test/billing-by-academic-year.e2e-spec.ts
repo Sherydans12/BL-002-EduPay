@@ -114,6 +114,42 @@ describe('Billing by academic year (e2e)', () => {
     await app.close();
   });
 
+  it('lists courses by school level across pages, whatever their creation order', async () => {
+    const names = ['2°Basico', '1°Medio', '8°Basico', '1°Basico'];
+    for (const name of names) {
+      await prisma.course.create({
+        data: {
+          tenantId: 'colegio-conquistadores',
+          name,
+          academicYearId: year2027Id,
+        },
+      });
+    }
+    try {
+      const page = async (number: number) => {
+        const response = await api()
+          .get(
+            `/api/courses?academicYearId=${year2027Id}&limit=2&page=${number}`,
+          )
+          .set(auth())
+          .expect(200);
+        expect(response.body.meta.total).toBe(5);
+        return (response.body.data as { name: string }[]).map(
+          ({ name }) => name,
+        );
+      };
+      expect([
+        ...(await page(1)),
+        ...(await page(2)),
+        ...(await page(3)),
+      ]).toEqual(['1°Basico', '2°Basico', '8°Basico', '1°Medio', 'Curso E2E']);
+    } finally {
+      await prisma.course.deleteMany({
+        where: { academicYearId: year2027Id, name: { in: names } },
+      });
+    }
+  });
+
   it('lists the academic years, most recent first', async () => {
     const response = await api()
       .get('/api/academic-years')

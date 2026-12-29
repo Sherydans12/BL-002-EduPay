@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { compareCourseNames } from '../common/courses/course-order';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCourseDto } from './dto/create-course.dto';
 import { UpdateCourseDto } from './dto/update-course.dto';
@@ -19,6 +20,13 @@ const DEFAULT_TENANT_ID = 'colegio-conquistadores';
 const notWithdrawnFrom = (courseId: number): Prisma.StudentWhereInput => ({
   enrollments: { none: { courseId, status: EnrollmentStatus.INACTIVE } },
 });
+
+type SortableCourse = { id: number; name: string; academicYearId: number };
+
+const byYearAndLevel = (a: SortableCourse, b: SortableCourse) =>
+  a.academicYearId - b.academicYearId ||
+  compareCourseNames(a.name, b.name) ||
+  a.id - b.id;
 
 @Injectable()
 export class CoursesService {
@@ -55,14 +63,19 @@ export class CoursesService {
       ...(buildCourseSearchWhere(search) ?? {}),
     };
 
-    const pageQuery = {
-      where,
-      orderBy: { id: 'asc' as const },
-      skip,
-      take: limit,
-    };
-    const [courses, total] = await Promise.all([
-      year
+    // El nivel se deduce del nombre, así que la página se elige aquí.
+    const ordered = (
+      await this.prisma.course.findMany({
+        where,
+        select: { id: true, name: true, academicYearId: true },
+      })
+    ).sort(byYearAndLevel);
+    const total = ordered.length;
+    const pageIds = ordered.slice(skip, skip + limit).map(({ id }) => id);
+    const position = new Map(pageIds.map((id, index) => [id, index]));
+    const pageQuery = { where: { ...where, id: { in: pageIds } } };
+    const courses = (
+      await (year
         ? this.prisma.course
             .findMany({
               ...pageQuery,
@@ -119,9 +132,8 @@ export class CoursesService {
                 ).length,
                 roster: students,
               })),
-            ),
-      this.prisma.course.count({ where }),
-    ]);
+            ))
+    ).sort((a, b) => position.get(a.id)! - position.get(b.id)!);
 
     const data = courses.map(({ roster, ...course }) => {
       let expectedRevenue = 0;
@@ -270,7 +282,6 @@ export class CoursesService {
         deletedAt: null,
         ...(year ? { academicYearId: year.id, tenantId: year.tenantId } : {}),
       },
-      orderBy: { id: 'asc' },
       include: {
         enrollments: year
           ? {
@@ -295,7 +306,7 @@ export class CoursesService {
       },
     });
 
-    const rows = courses.map((c) => ({
+    const rows = courses.sort(byYearAndLevel).map((c) => ({
       id: c.id,
       nombre: c.name,
       nivel: '—',
