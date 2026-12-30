@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { fetchAllCourses } from "@/lib/fetch-all-pages";
 import { formatCLP } from "@/lib/currency-utils";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -266,9 +267,7 @@ export function PaymentRemindersModal({
                                   >
                                     <span className="text-[var(--color-text-secondary)]">
                                       {charge.conceptName} (Vence:{" "}
-                                      {new Date(charge.dueDate).toLocaleDateString(
-                                        "es-CL",
-                                      )}
+                                      {formatPaymentDate(charge.dueDate)}
                                       )
                                     </span>
                                     <span className="font-mono font-medium text-white">

@@ -65,6 +65,7 @@ import { MonthlyPlanLink } from "./MonthlyPlanLink";
 import { MonthlyTerms, type MonthlySchedule } from "./MonthlyTerms";
 import { toast } from "sonner";
 import { formatCLP } from "@/lib/currency-utils";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -184,7 +185,7 @@ function billingLabel(student: Student) {
 const formatCurrency = formatCLP;
 
 function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString("es-CL", {
+  return formatPaymentDate(value, {
     day: "2-digit",
     month: "short",
     year: "numeric",

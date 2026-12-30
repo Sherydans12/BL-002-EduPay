@@ -360,7 +360,7 @@ export default function ReportsPage() {
             <p className="text-[11px] text-white">Deuda: {formatCLP(debt)}</p>
             {q.dueDate && (
               <p className="text-[10px] text-red-200">
-                Venció: {new Date(q.dueDate).toLocaleDateString("es-CL")}
+                Venció: {formatPaymentDate(q.dueDate)}
               </p>
             )}
           </TooltipContent>

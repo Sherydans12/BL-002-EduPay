@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { analyticsApi, downloadBlob, reportsApi } from "@/lib/api";
 import type { FinancialDashboard } from "@/lib/api";
 import { formatCLP } from "@/lib/currency-utils";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 
 const emptyDashboard: FinancialDashboard = {
   totalActiveStudents: 0,
@@ -566,11 +567,10 @@ export default function DashboardPage() {
                 </tr>
               ) : (
                 dashboard.recentPayments?.map((p) => {
-                  const dateStr = new Date(p.paymentDate).toLocaleDateString("es-CL", {
+                  const dateStr = formatPaymentDate(p.paymentDate, {
                     day: "2-digit",
                     month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
+                    year: "numeric",
                   });
 
                   return (

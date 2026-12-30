@@ -49,6 +49,7 @@ import type {
   StudentYearCourse,
 } from "@/lib/api";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 import {
   formatPercent,
   isCoveredFee,
@@ -116,13 +117,13 @@ const LOG_STATUS_VARIANTS: Record<
   FAILED: "destructive",
 };
 
-function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString("es-CL", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-}
+const DATE_STYLE = {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+} as const;
+
+const formatDate = (value: string) => formatPaymentDate(value, DATE_STYLE);
 
 function getPaymentDescription(payment: AccountStatementPayment): string {
   const boleta = payment.paymentGroup?.boletaNumber
@@ -1138,7 +1139,7 @@ export default function StudentFinancialStatementPage() {
                       </p>
                     </div>
                     <time className="text-[var(--color-text-muted)] font-mono text-[11px] shrink-0">
-                      {formatDate(log.createdAt)}
+                      {new Date(log.createdAt).toLocaleDateString("es-CL", DATE_STYLE)}
                     </time>
                   </div>
                 ))}
