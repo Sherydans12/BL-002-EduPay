@@ -20,7 +20,14 @@ import { formatPercent } from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 
 /** Descuentos del colegio y cuánto suman en el año de trabajo. */
-export function DiscountCatalog({ year }: { year?: AcademicYear }) {
+export function DiscountCatalog({
+  year,
+  listAmount,
+}: {
+  year?: AcademicYear;
+  /** Mensualidad normal, para escribir la rebaja en pesos. */
+  listAmount?: number;
+}) {
   const yearId = year?.id;
   const [discounts, setDiscounts] = useState<Discount[]>();
   const [summary, setSummary] = useState<YearPlanSummary>();
@@ -107,7 +114,7 @@ export function DiscountCatalog({ year }: { year?: AcademicYear }) {
           <Button
             variant="outline"
             className="min-h-11"
-            onClick={() => setDraft({ name: "", percent: null })}
+            onClick={() => setDraft({ name: "", percent: null, listAmount })}
           >
             Nuevo descuento
           </Button>
@@ -194,7 +201,7 @@ export function DiscountCatalog({ year }: { year?: AcademicYear }) {
                         <Button
                           variant="ghost"
                           className="min-h-11"
-                          onClick={() => setDraft(discount)}
+                          onClick={() => setDraft({ ...discount, listAmount })}
                         >
                           Editar
                           <span className="sr-only"> {discount.name}</span>

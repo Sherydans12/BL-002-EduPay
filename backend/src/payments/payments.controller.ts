@@ -212,7 +212,7 @@ export class PaymentsController {
     summary: 'Promoción Año completo por adelantado: términos y elegibilidad',
     description:
       'Devuelve `offer: null` si el colegio no tiene la promoción habilitada para ese año. ' +
-      '`discountPercents`, opcional, sigue el orden de `studentIds`.',
+      '`discountPercents` o `discountAmounts` (pesos), opcionales, siguen el orden de `studentIds`.',
   })
   previewAnnualPrepayment(
     @Param('academicYearId', ParseIntPipe) academicYearId: number,
@@ -223,12 +223,16 @@ export class PaymentsController {
       new ParseArrayPipe({ items: Number, optional: true }),
     )
     discountPercents?: number[],
+    @Query(
+      'discountAmounts',
+      new ParseArrayPipe({ items: Number, optional: true }),
+    )
+    discountAmounts?: number[],
   ) {
-    return this.prepaymentsService.preview(
-      academicYearId,
-      studentIds,
+    return this.prepaymentsService.preview(academicYearId, studentIds, {
       discountPercents,
-    );
+      discountAmounts,
+    });
   }
 
   @Post('annual-prepayment')

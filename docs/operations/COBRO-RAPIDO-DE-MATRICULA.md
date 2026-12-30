@@ -41,7 +41,7 @@ Sin descuento de hermanos son $2.232.000 por alumno. Si ya pagó la matrícula, 
 
 ### Descuento de hermanos
 
-Aparece cuando el apoderado tiene dos o más hijos con matrícula activa en el año. Cada alumno lleva el suyo: 7% de la promoción, 10%, 15% u **Otro porcentaje**, de 1 a 50 y con hasta dos decimales. Reemplaza al 7%, no se suma, y se calcula sobre el valor normal de $2.400.000.
+Aparece cuando el apoderado tiene dos o más hijos con matrícula activa en el año. Cada alumno lleva el suyo: 7% de la promoción, 10%, 15% u **Otro porcentaje o monto**. Con esta última opción completas el porcentaje, el descuento en pesos o lo que paga hoy, y los otros dos se calculan. El límite es de 1% a 50%, es decir, de $24.000 a $1.200.000 en múltiplos de $10. Reemplaza al 7%, no se suma, y se calcula sobre el valor normal de $2.400.000.
 
 Ejemplo: un hijo con 7% paga $2.232.000 y el segundo con 15% paga $2.040.000. El total es $4.272.000, con una sola boleta. Con tres hijos o más, elige el porcentaje de cada uno.
 

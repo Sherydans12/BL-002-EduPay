@@ -2,8 +2,8 @@ import { Logger } from '@nestjs/common';
 
 /**
  * "Año completo por adelantado" (ADR-0034). The amounts are part of the code
- * on purpose: the operator only picks the percentage of a sibling, within
- * these limits, and never sends an amount.
+ * on purpose: the operator only picks the discount of a sibling, as a
+ * percentage or in pesos, within these limits. Totals are never received.
  */
 export const PREPAYMENT_TERMS = {
   monthlyAmount: 240_000,
@@ -20,6 +20,7 @@ export const PREPAYMENT_TERMS = {
 
 export type PrepaymentQuote = {
   normalAnnualAmount: number;
+  /** Rounded to two decimals; the amount below is the exact one. */
   discountPercent: number;
   discountAmount: number;
   enrollmentFeeAmount: number;
@@ -39,16 +40,36 @@ export function isDiscountPercent(value: number): boolean {
   );
 }
 
+const NORMAL_ANNUAL_AMOUNT =
+  PREPAYMENT_TERMS.monthlyAmount * PREPAYMENT_TERMS.installments;
+
+/** Hundredths of a percent: 8.2 * 100 is not exact in floating point. */
+export function percentToAmount(percent: number): number {
+  return (NORMAL_ANNUAL_AMOUNT * Math.round(percent * 100)) / 10_000;
+}
+
+/** Discount of the promotion itself, the only one that needs no sibling. */
+export const STANDARD_DISCOUNT_AMOUNT = percentToAmount(
+  PREPAYMENT_TERMS.discountPercent,
+);
+
+/** Same limits in pesos, and a total that splits into equal installments. */
+export function isDiscountAmount(value: number): boolean {
+  return (
+    Number.isInteger(value) &&
+    value >= percentToAmount(PREPAYMENT_TERMS.minDiscountPercent) &&
+    value <= percentToAmount(PREPAYMENT_TERMS.maxDiscountPercent) &&
+    value % PREPAYMENT_TERMS.installments === 0
+  );
+}
+
 /** What one student pays; `feePaid` when the enrollment fee is settled. */
 export function quotePrepayment(
   feePaid: boolean,
-  discountPercent: number = PREPAYMENT_TERMS.discountPercent,
+  discountAmount: number = STANDARD_DISCOUNT_AMOUNT,
 ): PrepaymentQuote {
-  const { monthlyAmount, installments, enrollmentFeeAmount } = PREPAYMENT_TERMS;
-  const normalAnnualAmount = monthlyAmount * installments;
-  // Hundredths of a percent: 8.2 * 100 is not exact in floating point.
-  const discountAmount =
-    (normalAnnualAmount * Math.round(discountPercent * 100)) / 10_000;
+  const { installments, enrollmentFeeAmount } = PREPAYMENT_TERMS;
+  const normalAnnualAmount = NORMAL_ANNUAL_AMOUNT;
   const enrollmentFeeCredited = feePaid ? enrollmentFeeAmount : 0;
   const totalAmount =
     normalAnnualAmount - discountAmount - enrollmentFeeCredited;
@@ -57,7 +78,8 @@ export function quotePrepayment(
     throw new Error('The prepayment terms do not split into whole pesos.');
   return {
     normalAnnualAmount,
-    discountPercent,
+    discountPercent:
+      Math.round((discountAmount / normalAnnualAmount) * 10_000) / 100,
     discountAmount,
     enrollmentFeeAmount,
     enrollmentFeeCredited,

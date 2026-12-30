@@ -583,7 +583,7 @@ export interface RegisterWithdrawalInput {
 
 export interface Payment {
   id: number;
-  charge?: { isEnrollmentFee?: boolean; prepaymentId?: number | null; enrollment: { academicYearId: number; course: Course; academicYear: { label: string } } } | null;
+  charge?: { amount?: number; dueDate?: string; isEnrollmentFee?: boolean; prepaymentId?: number | null; enrollment: { academicYearId: number; course: Course; academicYear: { label: string } } } | null;
   amount: number;
   method: string;
   paymentDate: string;
@@ -1048,21 +1048,21 @@ export const paymentsApi = {
       method: "POST",
       body: formData,
     }),
-  /** `discountPercents` sigue el orden de `studentIds`; sin él rige el de la promoción. */
+  /** `discountAmounts`, en pesos, sigue el orden de `studentIds`; sin él rige el de la promoción. */
   previewAnnualPrepayment: (
     academicYearId: number,
     studentIds: number[],
-    discountPercents?: number[],
+    discountAmounts?: number[],
   ) =>
     request<PrepaymentPreview>(
       `/payments/annual-prepayment/${academicYearId}?studentIds=${studentIds.join(",")}${
-        discountPercents ? `&discountPercents=${discountPercents.join(",")}` : ""
+        discountAmounts ? `&discountAmounts=${discountAmounts.join(",")}` : ""
       }`,
     ),
   registerAnnualPrepayment: (data: {
     academicYearId: number;
     studentIds: number[];
-    discountPercents: number[];
+    discountAmounts: number[];
     expectedAmount: number;
     method: PaymentMethod;
     paymentDate: string;
@@ -1072,7 +1072,7 @@ export const paymentsApi = {
     const fd = new FormData();
     fd.append("academicYearId", String(data.academicYearId));
     fd.append("studentIds", JSON.stringify(data.studentIds));
-    fd.append("discountPercents", JSON.stringify(data.discountPercents));
+    fd.append("discountAmounts", JSON.stringify(data.discountAmounts));
     fd.append("expectedAmount", String(data.expectedAmount));
     fd.append("regularFeeConfirmed", "true");
     fd.append("method", data.method);

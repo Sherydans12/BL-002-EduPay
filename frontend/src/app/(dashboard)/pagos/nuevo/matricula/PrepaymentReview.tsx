@@ -1,5 +1,9 @@
 import type { PrepaymentOffer, PrepaymentQuote } from "@/lib/api";
-import { formatPercent, summarizeQuotes } from "@/lib/annual-prepayment";
+import {
+  formatPercent,
+  standardDiscount,
+  summarizeQuotes,
+} from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 import { FieldError } from "./fields";
 
@@ -25,7 +29,7 @@ export function PrepaymentReview({
   const summary = summarizeQuotes(students.map(({ quote }) => quote));
   const several = students.length > 1;
   const special = students.filter(
-    ({ quote }) => quote.discountPercent !== offer.discountPercent,
+    ({ quote }) => quote.discountAmount !== standardDiscount(offer),
   );
   const regular = students.filter((student) => !special.includes(student));
   // El hermano con descuento especial puede no tener la mensualidad normal.
@@ -36,7 +40,7 @@ export function PrepaymentReview({
       `el colegio autorizó un descuento de ${listNames(
         special.map(
           ({ name, quote }) =>
-            `${formatPercent(quote.discountPercent)} para ${name}`,
+            `${formatPercent(quote.discountPercent)} (${formatCLP(quote.discountAmount)}) para ${name}`,
         ),
       )}, sobre el valor normal`,
   ].filter(Boolean);

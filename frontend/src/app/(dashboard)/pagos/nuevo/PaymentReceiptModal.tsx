@@ -19,6 +19,7 @@ import {
   FileText,
   AlertTriangle,
 } from "lucide-react";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import type { PaymentMethod } from "@/lib/api";
 
@@ -39,6 +40,12 @@ export interface ReceiptData {
     rut?: string;
     conceptName: string;
     amount: number;
+    /** Distingue las cuotas de un mismo concepto. */
+    dueDate?: string;
+    /** Monto de la cuota: si es mayor que lo pagado, el pago es un abono. */
+    chargeAmount?: number;
+    /** Saldo de la cuota después de este pago. */
+    balance?: number;
   }>;
 }
 
@@ -87,7 +94,7 @@ export function PaymentReceiptModal({
         studentName: string;
         courseName?: string;
         rut?: string;
-        charges: Array<{ conceptName: string; amount: number }>;
+        charges: ReceiptData["items"];
         subtotal: number;
       }
     >();
@@ -104,10 +111,7 @@ export function PaymentReceiptModal({
         });
       }
       const entry = map.get(key)!;
-      entry.charges.push({
-        conceptName: item.conceptName,
-        amount: item.amount,
-      });
+      entry.charges.push(item);
       entry.subtotal += item.amount;
     });
 
@@ -222,9 +226,16 @@ export function PaymentReceiptModal({
 
                   <div className="p-3 divide-y divide-[var(--color-border)]/40 text-xs">
                     {st.charges.map((ch, cIdx) => (
-                      <div key={cIdx} className="py-1.5 flex items-center justify-between">
+                      <div key={cIdx} className="py-1.5 flex items-center justify-between gap-3">
                         <span className="text-[var(--color-text-secondary)]">
                           {ch.conceptName}
+                          {ch.dueDate && ` · vence ${formatPaymentDate(ch.dueDate)}`}
+                          {ch.chargeAmount !== undefined && ch.amount < ch.chargeAmount && (
+                            <span className="block text-amber-200">
+                              Abono a una cuota de {formatCLP(ch.chargeAmount)}
+                              {ch.balance ? `, queda un saldo de ${formatCLP(ch.balance)}` : ""}
+                            </span>
+                          )}
                         </span>
                         <span className="font-mono font-medium text-white">
                           {formatCLP(ch.amount)}

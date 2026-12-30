@@ -67,7 +67,7 @@ import {
   getPaymentBoletaNumber,
 } from "@/lib/payment-group-utils";
 import { PaymentDetailDialog } from "@/components/payment-detail-dialog";
-import { todayInChile } from "@/lib/chile-date";
+import { civilDay, todayInChile } from "@/lib/chile-date";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
 import {
   Tooltip,
@@ -387,6 +387,12 @@ export default function ReportsPage() {
             <p className="text-[10px] text-amber-200">
               Resta: {formatCLP(q.amount - q.paidAmount)}
             </p>
+            {q.dueDate && (
+              <p className="text-[10px] text-amber-200">
+                {civilDay(q.dueDate) < todayInChile() ? "Venció" : "Vence"}:{" "}
+                {formatPaymentDate(q.dueDate)}
+              </p>
+            )}
           </TooltipContent>
         </Tooltip>
       );

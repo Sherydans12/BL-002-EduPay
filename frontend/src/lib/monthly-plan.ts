@@ -45,6 +45,16 @@ export function pricePercent({ listAmount, amount }: Price): number {
     : 0;
 }
 
+/** Rebaja en pesos; 0 si paga lo normal. */
+export function priceDiscount({ listAmount, amount }: Price): number {
+  return listAmount ? Math.max(listAmount - amount, 0) : 0;
+}
+
+export function withDiscountAmount(price: Price, discountAmount: number): Price {
+  const listAmount = price.listAmount ?? price.amount;
+  return { ...price, listAmount, amount: Math.max(listAmount - discountAmount, 0) };
+}
+
 export function withPercent(price: Price, percent: number): Price {
   const listAmount = price.listAmount ?? price.amount;
   return { ...price, listAmount, amount: discountedAmount(listAmount, percent) };
@@ -52,20 +62,28 @@ export function withPercent(price: Price, percent: number): Price {
 
 /**
  * Elegir un descuento propone su porcentaje, salvo que solo falte el motivo de
- * un monto ya rebajado. Quitarlo vuelve a lo normal.
+ * un monto ya rebajado. Quitarlo vuelve a lo normal. `discountAmount` es la
+ * rebaja exacta que se escribió al crearlo.
  */
-export function withDiscount(price: Price, discount: Discount | null): Price {
+export function withDiscount(
+  price: Price,
+  discount: Discount | null,
+  discountAmount?: number,
+): Price {
   const listAmount = price.listAmount ?? price.amount;
   if (!discount) return { listAmount, discountId: null, amount: listAmount };
   const next = { ...price, listAmount, discountId: discount.id };
+  if (discountAmount) return withDiscountAmount(next, discountAmount);
   const needsReason = price.discountId === null && pricePercent(price) > 0;
   return discount.percent === null || needsReason
     ? next
     : withPercent(next, discount.percent);
 }
 
-/** Cambiar el monto normal conserva el porcentaje ya acordado. */
+/** Cambiar el monto normal conserva la proporción ya acordada. */
 export function withListAmount(price: Price, listAmount: number): Price {
+  // El mismo monto no se recalcula: redondearía una rebaja escrita en pesos.
+  if (listAmount === price.listAmount) return price;
   return withPercent({ ...price, listAmount }, pricePercent(price));
 }
 

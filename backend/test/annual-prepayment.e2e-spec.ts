@@ -445,6 +445,52 @@ describe('Annual prepayment (e2e)', () => {
     expect(sum._sum.amount).toBe(2_160_000);
   });
 
+  it('registers a sibling discount agreed in pesos', async () => {
+    await issueFee(ctx.studentId);
+    await issueFee(ctx.student2Id);
+    const ids = [ctx.studentId, ctx.student2Id];
+    const discountAmounts = '[168000,350000]';
+    const shown = await api()
+      .get(`${url}/${yearId}`)
+      .query({
+        studentIds: ids.join(','),
+        discountAmounts: '168000,350000',
+      })
+      .set(bearer())
+      .expect(200);
+    expect(
+      shown.body.data.students.find(
+        ({ studentId }: { studentId: number }) => studentId === ctx.student2Id,
+      ).quote,
+    ).toMatchObject({
+      discountPercent: 14.58,
+      discountAmount: 350_000,
+      installmentAmount: 205_000,
+      totalAmount: 2_050_000,
+    });
+
+    // An outdated total, an uneven split or both kinds of discount: nothing.
+    await apply(ids, TOTAL * 2, { discountAmounts }).expect(409);
+    for (const invalid of ['[168000,350005]', '[168000,1200010]', '[168000]'])
+      await apply(ids, TOTAL + 2_050_000, { discountAmounts: invalid }).expect(
+        400,
+      );
+    await apply(ids, TOTAL + 2_050_000, {
+      discountAmounts,
+      discountPercents: '[7,15]',
+    }).expect(400);
+    await nothingRegistered();
+
+    await apply(ids, TOTAL + 2_050_000, { discountAmounts }).expect(201);
+    const sum = await prisma.payment.aggregate({ _sum: { amount: true } });
+    expect(sum._sum.amount).toBe(TOTAL + 2_050_000);
+    expect(
+      await prisma.annualPrepayment.findFirst({
+        where: { studentId: ctx.student2Id },
+      }),
+    ).toMatchObject({ discountAmount: 350_000, paidAmount: 2_050_000 });
+  });
+
   it('rejects a sibling discount outside the limits or without a sibling', async () => {
     await issueFee(ctx.studentId);
     for (const discountPercents of [
@@ -473,6 +519,10 @@ describe('Annual prepayment (e2e)', () => {
       });
       const res = await apply([ctx.studentId], 2_040_000, {
         discountPercents: '[15]',
+      }).expect(409);
+      // Ten pesos more, still shown as 7%, is still another discount.
+      await apply([ctx.studentId], TOTAL - 10, {
+        discountAmounts: '[168010]',
       }).expect(409);
       expect(res.body.message).toContain('otro hijo');
       await nothingRegistered();

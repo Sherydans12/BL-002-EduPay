@@ -5,101 +5,27 @@ import {
   DiscountDialog,
   type DiscountDraft,
 } from "@/components/discount-dialog";
+import {
+  MoneyInput,
+  PercentInput,
+  priceFieldClass,
+} from "@/components/amount-inputs";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import type { Discount } from "@/lib/api";
 import { formatPercent } from "@/lib/annual-prepayment";
-import { formatNumberCLP, parseCLP } from "@/lib/currency-utils";
 import {
-  parsePercent,
+  priceDiscount,
   priceError,
   pricePercent,
   withDiscount,
+  withDiscountAmount,
   withListAmount,
   withPercent,
   type Price,
 } from "@/lib/monthly-plan";
 import { cn } from "@/lib/utils";
 
-export const priceFieldClass =
-  "min-h-11 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-base text-white outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] disabled:opacity-60 aria-invalid:border-red-400 sm:text-sm";
-
 const NEW = "new";
-
-type InputProps = Omit<ComponentProps<"input">, "value" | "onChange">;
-
-/** Pesos con separador de miles. */
-export function MoneyInput({
-  value,
-  onCommit,
-  onLeave = false,
-  className,
-  ...props
-}: InputProps & {
-  value: number | null;
-  onCommit: (value: number) => void;
-  /** Avisa al salir del campo, para no recalcular con un monto a medias. */
-  onLeave?: boolean;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const leave = () => {
-    if (onLeave && draft) onCommit(parseCLP(draft));
-    setDraft(null);
-  };
-  return (
-    <input
-      {...props}
-      type="text"
-      inputMode="numeric"
-      autoComplete="off"
-      value={draft ?? (value === null ? "" : formatNumberCLP(value))}
-      onFocus={({ target }) => target.select()}
-      onChange={({ target }) => {
-        const digits = target.value.replace(/\D/g, "").slice(0, 8);
-        setDraft(digits && formatNumberCLP(digits));
-        if (!onLeave) onCommit(parseCLP(digits));
-      }}
-      onBlur={leave}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" || !onLeave) return;
-        event.preventDefault();
-        event.currentTarget.blur();
-      }}
-      className={cn(priceFieldClass, "text-right tabular-nums", className)}
-    />
-  );
-}
-
-export function PercentInput({
-  value,
-  onCommit,
-  className,
-  ...props
-}: InputProps & { value: number; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  return (
-    <span className="flex items-center gap-1.5">
-      <input
-        {...props}
-        type="text"
-        inputMode="decimal"
-        autoComplete="off"
-        placeholder="0"
-        value={draft ?? (value ? formatPercent(value).slice(0, -1) : "")}
-        onFocus={({ target }) => target.select()}
-        onChange={({ target }) => {
-          setDraft(target.value);
-          const percent = target.value.trim() ? parsePercent(target.value) : 0;
-          if (percent !== null) onCommit(percent);
-        }}
-        onBlur={() => setDraft(null)}
-        className={cn(priceFieldClass, "text-right tabular-nums", className)}
-      />
-      <span aria-hidden className="text-sm">
-        %
-      </span>
-    </span>
-  );
-}
 
 export function DiscountSelect({
   value,
@@ -113,7 +39,8 @@ export function DiscountSelect({
 }: Omit<ComponentProps<"select">, "value" | "onSelect" | "onChange"> & {
   value: number | null;
   discounts: Discount[];
-  onSelect: (discount: Discount | null) => void;
+  /** `amount`: rebaja en pesos escrita al crear el descuento. */
+  onSelect: (discount: Discount | null, amount?: number) => void;
   onCreated: (discount: Discount) => void;
   noneLabel?: string;
   /** Lo que ya se sabe del descuento, si se crea desde aquí. */
@@ -153,17 +80,28 @@ export function DiscountSelect({
       <DiscountDialog
         draft={creating ? (draft ?? { name: "", percent: null }) : null}
         onClose={() => setCreating(false)}
-        onSaved={(discount) => {
+        onSaved={(discount, amount) => {
           setCreating(false);
           onCreated(discount);
-          onSelect(discount);
+          onSelect(discount, amount);
         }}
       />
     </>
   );
 }
 
-/** Monto normal, descuento, porcentaje y monto a cobrar de una cuota. */
+/** Precio de una cuota como punto de partida para crear un descuento. */
+export const discountDraft = (price: Price, name = ""): DiscountDraft => ({
+  name,
+  percent: pricePercent(price) || null,
+  listAmount: price.listAmount ?? price.amount,
+  discountAmount: priceDiscount(price) || undefined,
+});
+
+/**
+ * Monto normal, descuento y monto a cobrar de una cuota. La rebaja se escribe
+ * en porcentaje, en pesos o como monto final: los otros dos se calculan.
+ */
 export function PriceFields({
   id,
   subject,
@@ -193,7 +131,7 @@ export function PriceFields({
   );
   return (
     <div>
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1.5fr_6rem_1fr]">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1.4fr_6rem_1fr_1fr]">
         <div className="col-span-2 sm:col-span-1">
           {label("Monto normal", "list")}
           <MoneyInput
@@ -213,14 +151,16 @@ export function PriceFields({
             id={`${id}-discount`}
             value={price.discountId}
             discounts={discounts}
-            draft={{ name: "", percent: pricePercent(price) || null }}
+            draft={discountDraft(price)}
             disabled={disabled}
-            onSelect={(discount) => onChange(withDiscount(price, discount))}
+            onSelect={(discount, amount) =>
+              onChange(withDiscount(price, discount, amount))
+            }
             onCreated={onDiscountCreated}
           />
         </div>
         <div>
-          {label("Rebaja", "percent")}
+          {label("Rebaja %", "percent")}
           <PercentInput
             id={`${id}-percent`}
             value={pricePercent(price)}
@@ -229,6 +169,16 @@ export function PriceFields({
           />
         </div>
         <div>
+          {label("Rebaja $", "rebate")}
+          <MoneyInput
+            id={`${id}-rebate`}
+            placeholder="0"
+            value={priceDiscount(price) || null}
+            disabled={disabled}
+            onCommit={(amount) => onChange(withDiscountAmount(price, amount))}
+          />
+        </div>
+        <div className="col-span-2 sm:col-span-1">
           {label("A cobrar", "amount")}
           <MoneyInput
             id={`${id}-amount`}

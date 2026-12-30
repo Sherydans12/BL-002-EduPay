@@ -59,6 +59,13 @@ export class RegisterAnnualPrepaymentDto {
   @IsNumber({}, { each: true })
   discountPercents?: number[];
 
+  /** The same discounts in pesos, for an agreed amount. One list or the other. */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => toList(value))
+  @IsArray()
+  @IsInt({ each: true })
+  discountAmounts?: number[];
+
   /** Total confirmed on screen. It never sets the price: a mismatch is a 409. */
   @Type(() => Number)
   @IsInt()

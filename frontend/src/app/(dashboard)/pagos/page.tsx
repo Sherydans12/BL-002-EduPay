@@ -369,6 +369,8 @@ export default function PagosMasterPage() {
           p.concept?.name ??
           (p.chargeId == null ? "Pago sin cuota" : "Cuota"),
         amount: p.amount,
+        dueDate: p.charge?.dueDate,
+        chargeAmount: p.charge?.amount,
       })),
     };
     setSelectedReceiptData(data);
@@ -1224,7 +1226,15 @@ export default function PagosMasterPage() {
                                             </td>
                                             <td className="py-2.5 px-3 text-[var(--color-text-secondary)]">
                                               <div className="flex items-center gap-2">
-                                                <span>{p.concept?.name ?? "—"}</span>
+                                                <span>
+                                                  {p.concept?.name ?? "—"}
+                                                  {p.charge?.dueDate && ` · vence ${formatPaymentDate(p.charge.dueDate)}`}
+                                                  {p.amount < (p.charge?.amount ?? 0) && (
+                                                    <span className="block text-amber-200">
+                                                      Abono a una cuota de {formatCLP(p.charge!.amount!)}
+                                                    </span>
+                                                  )}
+                                                </span>
                                                 {p.chargeId == null ? (
                                                   <span className="text-[10px] bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 px-2 py-0.5 rounded font-medium inline-flex items-center gap-1">
                                                     <Sparkles className="w-2.5 h-2.5" /> Pago sin cuota

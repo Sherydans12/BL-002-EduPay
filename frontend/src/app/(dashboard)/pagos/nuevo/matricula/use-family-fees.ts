@@ -10,8 +10,9 @@ import {
 } from "@/lib/api";
 import { sessionHasPermission } from "@/lib/academic-year-selection";
 import {
-  parseDiscount,
+  discountError,
   previousMonthly,
+  standardDiscount,
   type DiscountChoice,
 } from "@/lib/annual-prepayment";
 import {
@@ -49,16 +50,17 @@ type Discounts = ReadonlyMap<number, DiscountChoice>;
 const NO_OFFER: PrepaymentPreview = { offer: null, students: [] };
 
 /** Descuentos en el orden de los alumnos; uno sin completar usa el normal. */
-function percentsFor(
+function discountsFor(
   ids: number[],
   offer: PrepaymentOffer,
   discounts: Discounts,
 ) {
-  return ids.map(
-    (id) =>
-      parseDiscount(offer, discounts.get(id)?.text ?? "") ??
-      offer.discountPercent,
-  );
+  return ids.map((id) => {
+    const amount = discounts.get(id)?.amount;
+    return amount !== undefined && !discountError(offer, amount)
+      ? amount
+      : standardDiscount(offer);
+  });
 }
 
 /** Familia elegida, con el estado de matrícula de cada alumno en el año. */
@@ -103,7 +105,7 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
                   academicYearId,
                   students.map(({ id }) => id),
                   keep?.offer && keep.discounts.size
-                    ? percentsFor(
+                    ? discountsFor(
                         students.map(({ id }) => id),
                         keep.offer,
                         keep.discounts,
@@ -187,7 +189,7 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
       const preview = await paymentsApi.previewAnnualPrepayment(
         academicYearId,
         ids,
-        percentsFor(ids, loaded.offer, next),
+        discountsFor(ids, loaded.offer, next),
       );
       if (current !== sequence.current) return;
       const promotions = new Map(

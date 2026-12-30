@@ -309,7 +309,7 @@ export function StudentChargesCard({
                         )}
                         {charge.paidAmount > 0 && (
                           <span className="text-[10px] text-amber-300 font-mono">
-                            (Abonado: {formatCLP(charge.paidAmount)})
+                            Abonado {formatCLP(charge.paidAmount)} de {formatCLP(charge.amount)}
                           </span>
                         )}
                       </div>

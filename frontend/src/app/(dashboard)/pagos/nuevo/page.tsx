@@ -27,7 +27,9 @@ import {
 import { usePersonSearch } from "@/lib/use-person-search";
 import type { Student, Guardian, Charge, PaymentConcept } from "@/lib/api";
 import { formatCLP, formatNumberCLP, parseCLP } from "@/lib/currency-utils";
-import { addDays, todayInChile } from "@/lib/chile-date";
+import { addDays, civilDay, todayInChile } from "@/lib/chile-date";
+import { formatPaymentDate } from "@/lib/format-payment-date";
+import { allocatePayment, chargeBalance } from "@/lib/payment-allocation";
 import { toast } from "sonner";
 import {
   Popover,
@@ -66,6 +68,7 @@ import { StudentChargesCard } from "./StudentChargesCard";
 import { PaymentMethodDetails } from "./PaymentMethodDetails";
 import { PaymentReceiptModal, type ReceiptData } from "./PaymentReceiptModal";
 import { PaymentModeNav } from "./PaymentModeNav";
+import { RECEIVED_ID, ReceivedAmount } from "./ReceivedAmount";
 
 const inputBase =
   "w-full px-3.5 py-2.5 rounded-xl bg-[var(--color-bg)] border text-white focus:ring-1 outline-none transition-all text-sm";
@@ -122,6 +125,9 @@ export default function NewPaymentPage() {
 
   // Selected students tracked as an ordered list of student IDs
   const [selectedStudentIds, setSelectedStudentIds] = useState<number[]>([]);
+
+  // Lo que entregó el apoderado; null si no se está repartiendo un abono.
+  const [received, setReceived] = useState<number | null>(null);
 
   // Boleta mode: "EMITTED" (has SII boleta now) vs "PENDING" (emit later)
   const [boletaMode, setBoletaMode] = useState<"EMITTED" | "PENDING">("EMITTED");
@@ -515,14 +521,13 @@ export default function NewPaymentPage() {
   const handleSelectOverdueCharges = useCallback(
     (studentId: number) => {
       const charges = pendingCharges[studentId] ?? [];
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
+      const today = todayInChile();
 
       const currentAllocations = getValues("allocations") ?? [];
       const otherAllocations = currentAllocations.filter((a) => a.studentId !== studentId);
 
       const overdueAllocations = charges
-        .filter((c) => new Date(c.dueDate) < today && c.amount - c.paidAmount > 0)
+        .filter((c) => civilDay(c.dueDate) < today && chargeBalance(c) > 0)
         .map((c) => ({
           studentId,
           chargeId: c.id,
@@ -533,6 +538,32 @@ export default function NewPaymentPage() {
       replace([...otherAllocations, ...overdueAllocations]);
     },
     [getValues, pendingCharges, replace],
+  );
+
+  // Todas las cuotas por pagar de los alumnos que están en pantalla
+  const openCharges = useMemo(
+    () =>
+      [...new Set(selectedStudentIds)].flatMap((id) =>
+        (pendingCharges[id] ?? []).filter((charge) => chargeBalance(charge) > 0),
+      ),
+    [pendingCharges, selectedStudentIds],
+  );
+
+  // Reparte lo recibido desde la cuota más antigua; después se puede ajustar
+  const handleReceived = useCallback(
+    (amount: number | null) => {
+      setReceived(amount);
+      if (amount === null) return;
+      replace(
+        allocatePayment(openCharges, amount).lines.map((line) => ({
+          studentId: line.charge.studentId,
+          chargeId: line.charge.id,
+          conceptId: line.charge.conceptId,
+          amount: line.amount,
+        })),
+      );
+    },
+    [openCharges, replace],
   );
 
   // Clear all charges for a student
@@ -606,6 +637,11 @@ export default function NewPaymentPage() {
   async function onSubmit(data: PaymentFormData) {
     if (data.allocations.length === 0) {
       toast.error("Debe seleccionar al menos una cuota o abono para registrar el pago");
+      return;
+    }
+    if (received !== null && received !== data.totalAmount) {
+      toast.error("Lo repartido en las cuotas no coincide con el monto recibido");
+      document.getElementById(RECEIVED_ID)?.focus();
       return;
     }
 
@@ -682,6 +718,9 @@ export default function NewPaymentPage() {
           rut: student?.rut,
           conceptName,
           amount: a.amount as number,
+          dueDate: charge?.dueDate,
+          chargeAmount: charge?.amount,
+          balance: charge && Math.max(chargeBalance(charge) - (a.amount ?? 0), 0),
         };
       });
 
@@ -718,6 +757,7 @@ export default function NewPaymentPage() {
         boleta: undefined,
       });
       setSelectedStudentIds([]);
+      setReceived(null);
       setBoletaMode("EMITTED");
       setInitialGuardianState({ hasRut: false, hasPhone: false, hasEmail: false });
 
@@ -756,12 +796,19 @@ export default function NewPaymentPage() {
       boleta: undefined,
     });
     setSelectedStudentIds([]);
+    setReceived(null);
     setBoletaMode("EMITTED");
     setInitialGuardianState({ hasRut: false, hasPhone: false, hasEmail: false });
   };
 
   const totalAmountValue = Number(watch("totalAmount")) || 0;
   const totalAllocationsCount = fields.length;
+
+  // Cómo queda cada cuota marcada: completa o con saldo
+  const allocated = openCharges.flatMap((charge) => {
+    const amount = allocations?.find((a) => a.chargeId === charge.id)?.amount;
+    return amount ? [{ charge, balance: chargeBalance(charge) - amount }] : [];
+  });
 
   return (
     <div className="max-w-7xl mx-auto animate-fade-in pb-16 space-y-6">
@@ -1042,6 +1089,28 @@ export default function NewPaymentPage() {
                   </span>
                 </div>
               </div>
+
+              {selectedStudents.length > 0 && (
+                <ReceivedAmount
+                  value={received}
+                  allocated={totalAmountValue}
+                  debt={openCharges.reduce((sum, charge) => sum + chargeBalance(charge), 0)}
+                  covered={allocated.filter(({ balance }) => balance <= 0).length}
+                  partial={allocated
+                    .filter(({ balance }) => balance > 0)
+                    .map(({ charge, balance }) => ({
+                      id: charge.id,
+                      balance,
+                      text: `${charge.concept?.name ?? "La cuota"} (vence ${formatPaymentDate(charge.dueDate)})${
+                        selectedStudents.length > 1
+                          ? ` de ${studentById.get(charge.studentId)?.name}`
+                          : ""
+                      }`,
+                    }))}
+                  disabled={submitting || openCharges.length === 0}
+                  onChange={handleReceived}
+                />
+              )}
 
               {/* Selector Rápido de Fecha */}
               <div className="space-y-2">

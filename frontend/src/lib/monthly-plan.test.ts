@@ -8,12 +8,14 @@ import {
   needsReview,
   parsePercent,
   percentRange,
+  priceDiscount,
   priceError,
   priceInput,
   pricePercent,
   reasonName,
   repeatPrevious,
   withDiscount,
+  withDiscountAmount,
   withListAmount,
   withPercent,
 } from "./monthly-plan";
@@ -212,5 +214,34 @@ describe("billingTerms", () => {
     });
     expect(percentRange(terms.items[0].percents)).toBe("10% a 15%");
     expect(percentRange([15, 15])).toBe("15%");
+  });
+});
+
+describe("discount typed in pesos", () => {
+  const price = { listAmount: 240_000, discountId: null, amount: 240_000 };
+  const discount = { id: 3, name: "Hermano", percent: 14.58, isActive: true };
+
+  it("computes the percentage and what is billed", () => {
+    const next = withDiscountAmount(price, 35_000);
+    expect(next.amount).toBe(205_000);
+    expect(priceDiscount(next)).toBe(35_000);
+    expect(pricePercent(next)).toBe(14.58);
+    // Un cargo antiguo sin monto normal parte de lo que cobra.
+    expect(
+      withDiscountAmount({ ...price, listAmount: null }, 40_000),
+    ).toMatchObject({ listAmount: 240_000, amount: 200_000 });
+    expect(withDiscountAmount(price, 300_000).amount).toBe(0);
+  });
+
+  it("keeps the exact amount when the discount is created with it", () => {
+    expect(withDiscount(price, discount as Discount, 35_000)).toMatchObject({
+      discountId: 3,
+      amount: 205_000,
+    });
+  });
+
+  it("does not round it when the normal amount stays the same", () => {
+    const next = withDiscountAmount(price, 35_000);
+    expect(withListAmount(next, 240_000)).toBe(next);
   });
 });

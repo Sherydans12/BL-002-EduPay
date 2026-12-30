@@ -17,11 +17,14 @@ import { todayInChile } from '../common/today-in-chile';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  isDiscountAmount,
   isDiscountPercent,
+  percentToAmount,
   PREPAYMENT_TERMS,
   prepaymentDueDates,
   prepaymentOffer,
   quotePrepayment,
+  STANDARD_DISCOUNT_AMOUNT,
   type PrepaymentOffer,
   type PrepaymentQuote,
 } from './annual-prepayment.offer';
@@ -75,26 +78,42 @@ function clp(amount: number): string {
   return `$${amount.toLocaleString('es-CL')}`;
 }
 
-/** Discount of each student; without a list everyone gets the promotion's. */
+/** Discounts in the order of the students: percentages or pesos, not both. */
+type Discounts = { discountPercents?: number[]; discountAmounts?: number[] };
+
+/**
+ * Discount in pesos of each student; without a list everyone gets the
+ * promotion's.
+ */
 function discountsByStudent(
   studentIds: number[],
-  percents?: number[],
+  { discountPercents, discountAmounts }: Discounts,
 ): Map<number, number> {
-  if (!percents) return new Map();
-  if (percents.length !== studentIds.length)
-    throw new BadRequestException('Falta el descuento de un alumno.');
-  if (!percents.every(isDiscountPercent))
+  if (discountPercents && discountAmounts)
     throw new BadRequestException(
-      `El descuento debe estar entre ${PREPAYMENT_TERMS.minDiscountPercent}% y ${PREPAYMENT_TERMS.maxDiscountPercent}%, con dos decimales como máximo.`,
+      'Envía el descuento en porcentaje o en pesos, no ambos.',
     );
-  return new Map(studentIds.map((id, index) => [id, percents[index]]));
+  const { minDiscountPercent: min, maxDiscountPercent: max } = PREPAYMENT_TERMS;
+  if (discountPercents && !discountPercents.every(isDiscountPercent))
+    throw new BadRequestException(
+      `El descuento debe estar entre ${min}% y ${max}%, con dos decimales como máximo.`,
+    );
+  if (discountAmounts && !discountAmounts.every(isDiscountAmount))
+    throw new BadRequestException(
+      `El descuento debe estar entre ${clp(percentToAmount(min))} y ${clp(percentToAmount(max))} y terminar en 0, para repartirlo en ${PREPAYMENT_TERMS.installments} mensualidades iguales.`,
+    );
+  const amounts = discountAmounts ?? discountPercents?.map(percentToAmount);
+  if (!amounts) return new Map();
+  if (amounts.length !== studentIds.length)
+    throw new BadRequestException('Falta el descuento de un alumno.');
+  return new Map(studentIds.map((id, index) => [id, amounts[index]]));
 }
 
 function evaluate(
   enrollment: EnrollmentRow,
   { year, concept }: PrepaymentOffer,
   hasSibling: boolean,
-  discountPercent: number = PREPAYMENT_TERMS.discountPercent,
+  discountAmount: number = STANDARD_DISCOUNT_AMOUNT,
 ): Candidate {
   const { student, charges } = enrollment;
   const fees = charges.filter(({ isEnrollmentFee }) => isEnrollmentFee);
@@ -127,7 +146,7 @@ function evaluate(
     reason = `Su matrícula es de ${clp(fee.amount)} y la promoción exige la normal de ${clp(normalFee)}.`;
   else if (fee.paidAmount !== 0 && fee.paidAmount !== fee.amount)
     reason = 'Tiene un abono en la matrícula. Resuélvelo primero.';
-  else if (!hasSibling && discountPercent !== PREPAYMENT_TERMS.discountPercent)
+  else if (!hasSibling && discountAmount !== STANDARD_DISCOUNT_AMOUNT)
     reason = `El descuento de hermanos exige otro hijo del apoderado con matrícula ${year} activa.`;
 
   return {
@@ -144,7 +163,7 @@ function evaluate(
     reason,
     quote: reason
       ? null
-      : quotePrepayment(fee.paidAmount === fee.amount, discountPercent),
+      : quotePrepayment(fee.paidAmount === fee.amount, discountAmount),
   };
 }
 
@@ -164,10 +183,10 @@ export class AnnualPrepaymentsService {
   async preview(
     academicYearId: number,
     studentIds: number[],
-    discountPercents?: number[],
+    requested: Discounts = {},
   ) {
     const tenantId = this.tenantId();
-    const discounts = discountsByStudent(studentIds, discountPercents);
+    const discounts = discountsByStudent(studentIds, requested);
     const offer = await this.offerFor(this.prisma, tenantId, academicYearId);
     if (!offer) return { offer: null, students: [] };
     const candidates = await this.candidates(
@@ -222,7 +241,7 @@ export class AnnualPrepaymentsService {
         'La fecha del pago no puede ser posterior a hoy.',
       );
     }
-    const discounts = discountsByStudent(dto.studentIds, dto.discountPercents);
+    const discounts = discountsByStudent(dto.studentIds, dto);
     const boletaNumber = dto.boletaNumber?.trim() || null;
 
     const groupId = await this.prisma.$transaction(

@@ -9,7 +9,7 @@ import {
 } from "@/lib/api";
 import {
   deadlineError,
-  parseDiscount,
+  discountError,
   PREPAYMENT_NAME,
   summarizeQuotes,
 } from "@/lib/annual-prepayment";
@@ -73,12 +73,12 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
       : [],
   );
   const summary = summarizeQuotes(prepaid.map(({ quote }) => quote));
-  /** Con «Otro porcentaje» sin completar no hay total que confirmar. */
+  /** Con otro descuento sin completar no hay total que confirmar. */
   const incomplete =
     prepayment && offer
       ? prepaid.filter(({ student }) => {
           const choice = family.discounts.get(student.id);
-          return choice && parseDiscount(offer, choice.text) === null;
+          return choice && Boolean(discountError(offer, choice.amount));
         })
       : [];
   const ready =
@@ -183,9 +183,7 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
             ...receiptFields,
             academicYearId: year.id,
             studentIds: prepaid.map(({ student }) => student.id),
-            discountPercents: prepaid.map(
-              ({ quote }) => quote.discountPercent,
-            ),
+            discountAmounts: prepaid.map(({ quote }) => quote.discountAmount),
             expectedAmount: total,
           })
         : await paymentsApi.createBatch(
@@ -220,6 +218,7 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
                 student,
                 conceptName: charge.concept.name,
                 amount,
+                dueDate: charge.dueDate,
               }))
           ).map(({ student, ...item }) => ({
             ...item,
