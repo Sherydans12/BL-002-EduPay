@@ -346,6 +346,8 @@ export interface SetupFinancialPlanDto {
 
 export interface UpdateFinancialPlanDto {
   charges: Array<PlanChargeInput & { id?: number }>;
+  /** Obligatorio si el plan pierde cuotas ya guardadas (ADR-0036). */
+  removalReason?: string;
   paymentAllocations?: Array<{
     paymentId: number;
     chargeIndex?: number | null;
@@ -607,6 +609,8 @@ export interface Payment {
 
 export interface PaymentGroup {
   id: number;
+  /** PORTAL: lo confirmó Webpay. */
+  source?: "MANUAL" | "PORTAL";
   periodAmount?: number;
   buyOrder?: string | null;
   totalAmount: number;
@@ -815,7 +819,7 @@ export function buildPaymentBatchFormData(data: {
     studentId: number;
     conceptId: number;
     amount: number;
-    chargeId?: number;
+    chargeId: number;
   }>;
   boletaNumber?: string;
   isBoletaPending?: boolean;
@@ -833,7 +837,7 @@ export function buildPaymentBatchFormData(data: {
         studentId: a.studentId,
         conceptId: a.conceptId,
         amount: a.amount,
-        ...(a.chargeId ? { chargeId: a.chargeId } : {}),
+        chargeId: a.chargeId,
       })),
     ),
   );
@@ -1094,8 +1098,11 @@ export const paymentsApi = {
       method: "PATCH",
       body: formData,
     }),
-  deleteGroup: (id: number) =>
-    request<PaymentGroup>(`/payments/groups/${id}`, { method: "DELETE" }),
+  deleteGroup: (id: number, reason: string) =>
+    request<PaymentGroup>(`/payments/groups/${id}`, {
+      method: "DELETE",
+      body: JSON.stringify({ reason }),
+    }),
   resolveBoleta: (id: number, formData: FormData) =>
     request<PaymentGroup>(`/payments/groups/${id}/boleta`, {
       method: "PATCH",
@@ -1285,7 +1292,12 @@ export interface FinancialDashboard {
   prevMonthRevenue?: number;
   monthOverMonthGrowth?: number;
   currentMonthTransactions?: number;
-  yearToDateRevenue?: number;
+  /** Recibido este mes en todos los años escolares. */
+  currentMonthIncome?: number;
+  /** Cobrado de las cuotas del año escolar, sin importar la fecha del pago. */
+  collectedRevenue?: number;
+  /** Pagos sin cuota: no pertenecen a ningún año escolar. */
+  unassignedPayments?: { count: number; total: number };
   totalOverdueDebt: number;
   totalExpectedRevenue: number;
   collectionRate?: number;

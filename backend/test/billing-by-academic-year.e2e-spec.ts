@@ -305,6 +305,7 @@ describe('Billing by academic year (e2e)', () => {
       .put(`/api/charges/plan/${ctx.studentId}?academicYearId=${year2027Id}`)
       .set(auth())
       .send({
+        removalReason: 'Plan corregido',
         charges: [
           { conceptId: ctx.conceptId, amount: 130000, dueDate: '2026-12-20' },
         ],
@@ -466,6 +467,7 @@ describe('Billing by academic year (e2e)', () => {
       await api()
         .delete(`/api/payments/groups/${group.id}`)
         .set(auth())
+        .send({ reason: 'Registrado por error' })
         .expect(200);
     }
   });
@@ -497,6 +499,7 @@ describe('Billing by academic year (e2e)', () => {
         .put(`/api/charges/plan/${ctx.studentId}?academicYearId=${year2027Id}`)
         .set(auth())
         .send({
+          removalReason: 'Plan corregido',
           charges: [
             { conceptId: ctx.conceptId, amount: 120000, dueDate: '2026-12-20' },
           ],
@@ -738,12 +741,14 @@ describe('Billing by academic year (e2e)', () => {
       await api()
         .delete(`/api/payments/groups/${paid.body.data.id}`)
         .set(token)
+        .send({ reason: 'Registrado por error' })
         .expect(200);
       const revoked = await settlement('qa-main').expect(201);
       expect(revoked.body.data.items).toEqual([{ enrollmentId, state: 'DUE' }]);
       await api()
         .delete(`/api/payments/groups/${partial.body.data.id}`)
         .set(token)
+        .send({ reason: 'Registrado por error' })
         .expect(200);
       const portal = app.get(PortalService);
       const portalInput = {
@@ -770,6 +775,7 @@ describe('Billing by academic year (e2e)', () => {
       await api()
         .delete(`/api/payments/groups/${webpay.paymentGroupId}`)
         .set(token)
+        .send({ reason: 'Registrado por error' })
         .expect(200);
     } finally {
       config.set('ACADEMIC_FINANCIAL_PROJECTION_ENABLED', 'false');

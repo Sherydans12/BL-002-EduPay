@@ -86,6 +86,15 @@ vez, Webpay simultáneo, anulación, editor del plan, retiro, Académico, Direcc
 Portal, reportes, permisos y otro colegio. Los términos y la variable se prueban
 en `src/payments/annual-prepayment.offer.spec.ts`.
 
+### Backend — totales y reglas de pago (ADR-0036)
+
+`test/accounting-totals.e2e-spec.ts` comprueba que Inicio, Conceptos y Dirección
+entreguen los mismos totales, el corte por día en Chile, el cierre mensual, la
+cuota obligatoria, la protección de los pagos Webpay y el motivo al anular o
+quitar cuotas. La regla del día se prueba en
+`src/common/billing/payment-day.spec.ts` y, en FRONT, en
+`src/lib/chile-date.test.ts`.
+
 ### Backend — mensualidades y descuentos (ADR-0035)
 
 `test/monthly-plans.e2e-spec.ts` cubre la emisión por curso, excepciones, beca

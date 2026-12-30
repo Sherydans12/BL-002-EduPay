@@ -43,7 +43,7 @@ En **Setup Financiero**, abre su plan; desde la lista del curso, **Cambiar**; de
 - **Aplicar monto a N pendientes** cambia todas las mensualidades sin pagos.
 - Cada cuota tiene su monto normal, descuento, porcentaje y monto a cobrar. Sirve para rebajar un solo mes.
 - Las cuotas pagadas no se editan.
-- Los cambios se guardan con **Guardar plan**.
+- Los cambios se guardan con **Guardar plan**. Si quitas cuotas ya guardadas, pide el motivo.
 
 ## Promoción «Año completo por adelantado»
 

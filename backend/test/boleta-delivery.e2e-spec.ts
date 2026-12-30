@@ -6,7 +6,11 @@ import { AuthService } from '../src/auth/auth.service';
 import { MailService } from '../src/mail/mail.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createE2eApp } from './helpers/create-e2e-app';
-import { seedE2eDatabase, type E2eSeedContext } from './helpers/seed-e2e-db';
+import {
+  createE2eCharge,
+  seedE2eDatabase,
+  type E2eSeedContext,
+} from './helpers/seed-e2e-db';
 
 const PDF = Buffer.from('%PDF-1.4\n% synthetic\n%%EOF');
 const pdfOptions = { filename: 'boleta.pdf', contentType: 'application/pdf' };
@@ -27,6 +31,7 @@ describe('Receipt delivery and pending receipts (e2e)', () => {
   let app: INestApplication<App>;
   let prisma: PrismaService;
   let ctx: E2eSeedContext;
+  let chargeId: number;
   let send: jest.SpyInstance<Promise<unknown>, [SentEmail]>;
 
   const auth = (req: request.Test) =>
@@ -39,9 +44,7 @@ describe('Receipt delivery and pending receipts (e2e)', () => {
       .field('paymentDate', '2026-06-01')
       .field(
         'allocations',
-        JSON.stringify([
-          { studentId: ctx.studentId, conceptId: ctx.conceptId, amount: 1000 },
-        ]),
+        JSON.stringify([{ studentId: ctx.studentId, chargeId, amount: 1000 }]),
       );
     for (const [key, value] of Object.entries(fields))
       void req.field(key, value);
@@ -75,7 +78,13 @@ describe('Receipt delivery and pending receipts (e2e)', () => {
     });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    chargeId = await createE2eCharge(
+      prisma,
+      ctx.studentId,
+      ctx.conceptId,
+      1000,
+    );
     const mail = app.get(MailService) as unknown as MailInternals;
     const get = mail.config.get.bind(mail.config);
     jest

@@ -67,6 +67,7 @@ import {
   getPaymentBoletaNumber,
 } from "@/lib/payment-group-utils";
 import { PaymentDetailDialog } from "@/components/payment-detail-dialog";
+import { todayInChile } from "@/lib/chile-date";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
 import {
   Tooltip,
@@ -295,7 +296,7 @@ export default function ReportsPage() {
             : appliedFilters.courseId || undefined,
         studentId: appliedFilters.studentId || undefined,
       });
-      const dateStr = new Date().toISOString().split("T")[0];
+      const dateStr = todayInChile();
       downloadBlob(blob, `Reporte_Sabana_Cobranzas_${dateStr}.xlsx`);
       toast.success("Descarga completada con éxito", { id: toastId });
     } catch (err: unknown) {
@@ -533,7 +534,7 @@ export default function ReportsPage() {
 
                 <div className="glass rounded-2xl border border-[var(--color-border)] p-4 shadow-sm">
                   <span className="text-xs font-medium text-emerald-300">
-                    Total Recaudado en Caja
+                    Cobrado del año escolar
                   </span>
                   <p className="mt-2 font-mono text-2xl font-bold text-emerald-400">
                     {formatCLP(matrixData.totalPaid)}
@@ -1250,7 +1251,7 @@ export default function ReportsPage() {
                   <Card className="border-[var(--color-border)] bg-[var(--color-surface)] shadow-md">
                     <CardHeader className="pb-2">
                       <CardTitle className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                        Recaudación Total (Filtros Activos)
+                        Dinero recibido (filtros activos)
                       </CardTitle>
                     </CardHeader>
                     <CardContent>

@@ -38,6 +38,29 @@ export async function resetE2eDatabase(prisma: PrismaService): Promise<void> {
   await prisma.integrationIdentity.deleteMany();
 }
 
+/** Charge of the student's enrollment; a payment always needs one (ADR-0036). */
+export async function createE2eCharge(
+  prisma: PrismaService,
+  studentId: number,
+  conceptId: number,
+  amount: number,
+): Promise<number> {
+  const enrollment = await prisma.enrollment.findFirstOrThrow({
+    where: { studentId },
+  });
+  const { id } = await prisma.charge.create({
+    data: {
+      tenantId: enrollment.tenantId,
+      studentId,
+      enrollmentId: enrollment.id,
+      conceptId,
+      amount,
+      dueDate: new Date('2026-06-05'),
+    },
+  });
+  return id;
+}
+
 export async function seedE2eDatabase(
   prisma: PrismaService,
   login: (email: string, password: string) => Promise<{ access_token: string }>,

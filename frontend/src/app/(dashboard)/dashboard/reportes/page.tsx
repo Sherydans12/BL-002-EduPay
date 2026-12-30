@@ -97,7 +97,7 @@ export default function DashboardReportesPage() {
           {/* Main KPIs */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="bg-gradient-to-br from-blue-600/40 to-purple-600/40 backdrop-blur-md p-6 rounded-xl border border-white/20">
-              <h3 className="text-blue-200 text-sm font-medium uppercase tracking-wider mb-2">Ingresos Totales</h3>
+              <h3 className="text-blue-200 text-sm font-medium uppercase tracking-wider mb-2">Dinero recibido</h3>
               <p className="text-4xl font-bold text-white">{formatCLP(summary.totalCollected)}</p>
             </div>
             <div className="bg-gradient-to-br from-green-600/40 to-teal-600/40 backdrop-blur-md p-6 rounded-xl border border-white/20">

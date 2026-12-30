@@ -323,6 +323,7 @@ describe('Enrollment fee payments (e2e)', () => {
     await request(app.getHttpServer())
       .delete(`/api/payments/groups/${first.body.data.id}`)
       .set('Authorization', `Bearer ${ctx.accessToken}`)
+      .send({ reason: 'Registrado por error' })
       .expect(200);
     await pay([line]).expect(201);
     expect(await paymentsOf(fee.id)).toHaveLength(1);

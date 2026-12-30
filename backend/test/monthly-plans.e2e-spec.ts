@@ -100,7 +100,7 @@ describe('Monthly plans by course and discounts (e2e)', () => {
       .put(`/api/charges/plan/${studentId}`)
       .query({ academicYearId: yearId })
       .set(auth())
-      .send({ charges });
+      .send({ charges, removalReason: 'Plan corregido' });
   const rowOf = (charge: Awaited<ReturnType<typeof chargesOf>>[number]) => ({
     id: charge.id,
     conceptId: charge.conceptId,
@@ -641,6 +641,7 @@ describe('Monthly plans by course and discounts (e2e)', () => {
       await api()
         .delete(`/api/payments/groups/${paid.body.data.id}`)
         .set(auth())
+        .send({ reason: 'Registrado por error' })
         .expect(200);
       const after = await chargesOf(ctx.studentId);
       expect(after.filter(({ isEnrollmentFee }) => !isEnrollmentFee)).toEqual(

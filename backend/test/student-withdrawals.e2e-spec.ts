@@ -185,7 +185,7 @@ describe('Student withdrawals (e2e)', () => {
       request(app.getHttpServer())
         .put(`/api/charges/plan/${ctx.studentId}`)
         .set(auth())
-        .send({ charges });
+        .send({ charges, removalReason: 'Plan corregido' });
     const row = (id: number) => ({
       id,
       conceptId,

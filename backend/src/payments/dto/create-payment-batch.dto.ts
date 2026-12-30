@@ -41,7 +41,7 @@ function parseAllocationsFromMultipart(value: unknown): unknown {
     const r = row as Record<string, unknown>;
     return plainToInstance(PaymentAllocationDto, {
       studentId: Number(r.studentId),
-      conceptId: Number(r.conceptId),
+      conceptId: r.conceptId == null ? undefined : Number(r.conceptId),
       amount: Number(r.amount),
       chargeId: r.chargeId == null ? undefined : Number(r.chargeId),
     });

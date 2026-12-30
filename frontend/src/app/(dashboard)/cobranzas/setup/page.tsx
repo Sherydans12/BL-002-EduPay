@@ -66,6 +66,8 @@ import { MonthlyTerms, type MonthlySchedule } from "./MonthlyTerms";
 import { toast } from "sonner";
 import { formatCLP } from "@/lib/currency-utils";
 import { formatPaymentDate } from "@/lib/format-payment-date";
+import { todayInChile } from "@/lib/chile-date";
+import { ConfirmActionModal } from "@/components/ui/confirm-action-modal";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -200,14 +202,6 @@ function toDateInputValue(value: string): string {
   return value.includes("T") ? value.split("T")[0] : value.slice(0, 10);
 }
 
-function getTodayInputValue(): string {
-  const today = new Date();
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function formatDateInput(value: string): string {
   const [year, month, day] = toDateInputValue(value).split("-");
   if (!year || !month || !day) return value;
@@ -239,6 +233,11 @@ export default function FinancialSetupRadarPage() {
   const [sheetError, setSheetError] = useState("");
   const sheetRequest = useRef(0);
   const [submitting, setSubmitting] = useState(false);
+  /** Cuotas guardadas al abrir el plan: quitar una exige un motivo. */
+  const [savedChargeIds, setSavedChargeIds] = useState<number[]>([]);
+  const [planToConfirm, setPlanToConfirm] = useState<FinancialPlanForm | null>(
+    null,
+  );
 
   const [quickPaymentIndex, setQuickPaymentIndex] = useState<number | null>(
     null,
@@ -246,7 +245,7 @@ export default function FinancialSetupRadarPage() {
   const [quickPaymentMethod, setQuickPaymentMethod] =
     useState<PaymentMethod>("TRANSFER");
   const [quickPaymentDate, setQuickPaymentDate] =
-    useState(getTodayInputValue());
+    useState(todayInChile());
   const [quickPaymentNotes, setQuickPaymentNotes] = useState("");
   const [quickPaymentSubmitting, setQuickPaymentSubmitting] = useState(false);
 
@@ -350,6 +349,7 @@ export default function FinancialSetupRadarPage() {
     reset({ charges: [] });
     setPaymentHistory([]);
     setPaymentAssignments({});
+    setSavedChargeIds([]);
     setSheetError("");
     setSheetLoading(true);
 
@@ -386,7 +386,9 @@ export default function FinancialSetupRadarPage() {
       setConcepts(allConcepts);
 
       if (isConfigured) {
-        reset({ charges: planRows(planRes) });
+        const rows = planRows(planRes);
+        reset({ charges: rows });
+        setSavedChargeIds(rows.flatMap(({ id }) => (id ? [Number(id)] : [])));
       }
 
       setPaymentAssignments(
@@ -439,7 +441,9 @@ export default function FinancialSetupRadarPage() {
     const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
     setPaymentHistory(relevantPayments);
     setConcepts([...activeConcepts, ...planConcepts]);
-    reset({ charges: planRows(planRes) });
+    const rows = planRows(planRes);
+    reset({ charges: rows });
+    setSavedChargeIds(rows.flatMap(({ id }) => (id ? [Number(id)] : [])));
     setPaymentAssignments(
       Object.fromEntries(
         relevantPayments.map((payment) => [
@@ -594,7 +598,14 @@ export default function FinancialSetupRadarPage() {
     toast.info(`${unpaidIndexes.length} cuota(s) eliminada(s)`);
   };
 
-  const submitFinancialPlan = async (data: FinancialPlanForm) => {
+  const removedCount = savedChargeIds.filter(
+    (id) => !fields.some((field) => Number(field.id) === id),
+  ).length;
+
+  const submitFinancialPlan = async (
+    data: FinancialPlanForm,
+    removalReason?: string,
+  ) => {
     if (!editableYear || !selectedStudent || yearId === undefined || sheetLoading || sheetError) return;
     const isConfigured = getFinancialSetup(selectedStudent) === "CONFIGURED";
     const fieldIndexByAssignmentValue = new Map(
@@ -642,12 +653,18 @@ export default function FinancialSetupRadarPage() {
       return;
     }
 
+    if (isConfigured && removedCount > 0 && !removalReason) {
+      setPlanToConfirm(data);
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (isConfigured) {
         await chargesApi.updateFinancialPlan(selectedStudent.id, {
           charges,
           paymentAllocations,
+          ...(removalReason ? { removalReason } : {}),
         }, yearId);
         toast.success("Plan financiero actualizado exitosamente");
       } else {
@@ -680,7 +697,7 @@ export default function FinancialSetupRadarPage() {
 
     setQuickPaymentIndex(index);
     setQuickPaymentMethod("TRANSFER");
-    setQuickPaymentDate(getTodayInputValue());
+    setQuickPaymentDate(todayInChile());
     setQuickPaymentNotes(
       `Regularización rápida de ${conceptName}${
         dueDate ? ` con vencimiento ${formatDateInput(dueDate)}` : ""
@@ -691,7 +708,7 @@ export default function FinancialSetupRadarPage() {
   const closeQuickPaymentDialog = () => {
     setQuickPaymentIndex(null);
     setQuickPaymentMethod("TRANSFER");
-    setQuickPaymentDate(getTodayInputValue());
+    setQuickPaymentDate(todayInChile());
     setQuickPaymentNotes("");
   };
 
@@ -1139,7 +1156,7 @@ export default function FinancialSetupRadarPage() {
                     Pagos Registrados ({paymentHistory.length})
                   </h3>
                   <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                    Asocia cada pago histórico a su cuota correspondiente o déjalo como saldo libre.
+                    Cada pago pertenece a una cuota. Puedes moverlo a otra si quedó mal imputado.
                   </p>
                 </div>
               </div>
@@ -1169,7 +1186,7 @@ export default function FinancialSetupRadarPage() {
                         className={`p-3.5 rounded-xl border transition-all ${
                           isAssigned
                             ? "bg-[var(--color-bg)]/60 border-[var(--color-border)]"
-                            : "bg-emerald-500/10 border-emerald-500/30"
+                            : "bg-amber-500/10 border-amber-500/40"
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2 mb-2">
@@ -1202,7 +1219,9 @@ export default function FinancialSetupRadarPage() {
                               disabled={fields.length === 0}
                               className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs text-white outline-none transition-colors focus:border-[var(--color-primary)] disabled:opacity-60"
                             >
-                              <option value="">✨ Saldo Libre / A Favor (Sin asignar)</option>
+                              {!payment.chargeId && (
+                                <option value="">Sin cuota: elige a cuál corresponde</option>
+                              )}
                               {fields.map((field, chargeIndex) => {
                                 const watchedCharge = watchedCharges?.[chargeIndex];
                                 const conceptId = Number(
@@ -1304,7 +1323,7 @@ export default function FinancialSetupRadarPage() {
 
               {/* Formulario Principal de Cuotas */}
               <form
-                onSubmit={(event) => void handleSubmit(submitFinancialPlan)(event)}
+                onSubmit={(event) => void handleSubmit((data) => submitFinancialPlan(data))(event)}
                 className="space-y-4"
               >
                 {fields.length === 0 ? (
@@ -1499,6 +1518,27 @@ export default function FinancialSetupRadarPage() {
           </div>
         </SheetContent>
       </Sheet>
+
+      <ConfirmActionModal
+        open={planToConfirm != null}
+        onOpenChange={(open) => !open && !submitting && setPlanToConfirm(null)}
+        title={
+          removedCount === 1
+            ? "Vas a quitar 1 cuota del plan"
+            : `Vas a quitar ${removedCount} cuotas del plan`
+        }
+        description="El apoderado deja de deberlas y salen de los totales del año. Los pagos registrados no cambian."
+        variant="destructive"
+        reasonLabel="¿Por qué se quitan?"
+        reasonPlaceholder="Ej.: beca completa desde mayo"
+        confirmLabel="Quitar y guardar"
+        isLoading={submitting}
+        onConfirm={async (reason) => {
+          if (!planToConfirm) return;
+          await submitFinancialPlan(planToConfirm, reason);
+          setPlanToConfirm(null);
+        }}
+      />
 
       {/* Modal de Pago Rápido para una cuota */}
       <Dialog

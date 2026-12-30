@@ -4,7 +4,11 @@ import { App } from 'supertest/types';
 import { AuthService } from '../src/auth/auth.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createE2eApp } from './helpers/create-e2e-app';
-import { seedE2eDatabase, type E2eSeedContext } from './helpers/seed-e2e-db';
+import {
+  createE2eCharge,
+  seedE2eDatabase,
+  type E2eSeedContext,
+} from './helpers/seed-e2e-db';
 
 function expectJsonSafeWithoutInternalOrdering(value: unknown): void {
   const serialized = JSON.stringify(value);
@@ -26,6 +30,9 @@ describe('Payments (e2e)', () => {
     );
   }, 60_000);
 
+  const chargeOf = (studentId: number, amount = 75000) =>
+    createE2eCharge(prisma, studentId, ctx.conceptId, amount);
+
   afterAll(async () => {
     await app.close();
   });
@@ -42,6 +49,7 @@ describe('Payments (e2e)', () => {
         JSON.stringify([
           {
             studentId: String(ctx.studentId),
+            chargeId: await chargeOf(ctx.studentId),
             conceptId: String(ctx.conceptId),
             amount: '75000',
           },
@@ -74,6 +82,7 @@ describe('Payments (e2e)', () => {
         JSON.stringify([
           {
             studentId: ctx.studentId,
+            chargeId: 1,
             conceptId: ctx.conceptId,
             amount: '75000',
           },
@@ -98,11 +107,13 @@ describe('Payments (e2e)', () => {
         JSON.stringify([
           {
             studentId: String(ctx.studentId),
+            chargeId: await chargeOf(ctx.studentId),
             conceptId: String(ctx.conceptId),
             amount: '75000',
           },
           {
             studentId: String(ctx.student2Id),
+            chargeId: await chargeOf(ctx.student2Id),
             conceptId: String(ctx.conceptId),
             amount: '75000',
           },
@@ -153,7 +164,12 @@ describe('Payments (e2e)', () => {
       .field(
         'allocations',
         JSON.stringify([
-          { studentId: ctx.studentId, conceptId: ctx.conceptId, amount: 1000 },
+          {
+            studentId: ctx.studentId,
+            conceptId: ctx.conceptId,
+            chargeId: 1,
+            amount: 1000,
+          },
         ]),
       )
       .expect(401);

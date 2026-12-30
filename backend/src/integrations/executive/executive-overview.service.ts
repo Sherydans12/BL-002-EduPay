@@ -4,6 +4,16 @@ import {
   yearPlanSummary,
   type PlanCoverage,
 } from '../../charges/year-plan-summary';
+import {
+  BILLED_AMOUNT,
+  currentOverdue,
+  enrollmentFeeCharge,
+  incomeByMonth,
+  incomeOf,
+  revenueCharges,
+  yearIncome,
+} from '../../common/billing/billing-sql';
+import { addMonths } from '../../common/billing/payment-day';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   decodeCursor,
@@ -12,13 +22,10 @@ import {
   isBoundedText,
 } from './executive-cursor';
 import {
-  BILLED_AMOUNT,
   overdueCharge,
   todayInChile,
   toCalendarDate,
   yearCharges,
-  yearPayments,
-  yearRevenueCharges,
 } from './executive-sql';
 import { ExecutiveScopeService } from './executive-scope.service';
 import type { ExecutivePrincipal } from './executive.types';
@@ -106,10 +113,10 @@ export class ExecutiveOverviewService {
     );
     const asOf = this.scope.asOf();
     const charges = yearCharges(tenantId, year.id);
-    const payments = yearPayments(tenantId, year.id);
-    const revenue = yearRevenueCharges(tenantId, year.id);
+    const revenue = revenueCharges(tenantId, year.id);
     // La deuda sigue siendo solo de matrículas ACTIVE.
-    const overdue = Prisma.sql`(e.status = 'ACTIVE' AND ${overdueCharge(asOf)})`;
+    const overdue = currentOverdue(asOf);
+    const isFee = await enrollmentFeeCharge(this.prisma, tenantId);
     const today = todayInChile(asOf);
     const startDate = toCalendarDate(year.startDate);
 
@@ -119,8 +126,7 @@ export class ExecutiveOverviewService {
       [kpi],
       breakdownRows,
       [matricula],
-      byMonth,
-      [paid],
+      income,
       projection,
       courses,
       plan,
@@ -150,14 +156,13 @@ export class ExecutiveOverviewService {
         ${revenue}`),
       this.prisma.$queryRaw<(Breakdown & { is_fee: boolean })[]>(Prisma.sql`
         SELECT
-          c."isEnrollmentFee" AS is_fee,
+          ${isFee} AS is_fee,
           COALESCE(SUM(${BILLED_AMOUNT}), 0)::float8 AS expected,
           COALESCE(SUM(c."paidAmount"), 0)::float8 AS collected,
           COALESCE(SUM(c.amount - c."paidAmount") FILTER (WHERE ${overdue}), 0)::float8 AS overdue,
           COALESCE(SUM(GREATEST(${BILLED_AMOUNT} - c."paidAmount", 0)) FILTER (WHERE NOT ${overdue}), 0)::float8 AS pending
         ${revenue}
-          AND c.status <> 'CANCELLED'
-        GROUP BY c."isEnrollmentFee"`),
+        GROUP BY 1`),
       this.prisma.$queryRaw<{ issued: number; paid: number }[]>(Prisma.sql`
         SELECT
           COUNT(*)::int AS issued,
@@ -166,44 +171,11 @@ export class ExecutiveOverviewService {
           SELECT e."studentId", SUM(c.amount) AS expected, SUM(c."paidAmount") AS collected,
                  BOOL_OR(c."prepaymentId" IS NOT NULL) AS covered
           ${charges}
-            AND c."isEnrollmentFee"
+            AND ${isFee}
             AND c.status <> 'CANCELLED'
           GROUP BY e."studentId"
         ) t`),
-      this.prisma.$queryRaw<
-        { month: string; total: number; count: number }[]
-      >(Prisma.sql`
-        WITH months AS (
-          SELECT generate_series(
-            date_trunc('month', ${startDate}::date),
-            date_trunc('month', ${startDate}::date) + interval '11 months',
-            interval '1 month'
-          )::date AS month_start
-        ),
-        paid AS (
-          SELECT date_trunc('month', p."paymentDate")::date AS month_start,
-                 SUM(p.amount) AS total, COUNT(p.id) AS count
-          ${payments}
-          GROUP BY 1
-        )
-        SELECT to_char(m.month_start, 'YYYY-MM') AS month,
-               COALESCE(paid.total, 0)::float8 AS total,
-               COALESCE(paid.count, 0)::int AS count
-        FROM months m LEFT JOIN paid ON paid.month_start = m.month_start
-        ORDER BY m.month_start`),
-      this.prisma.$queryRaw<
-        { this_month: number; previous_month: number }[]
-      >(Prisma.sql`
-        SELECT
-          COALESCE(SUM(p.amount) FILTER (
-            WHERE p."paymentDate"::date >= date_trunc('month', ${today})::date
-              AND p."paymentDate"::date < (date_trunc('month', ${today}) + interval '1 month')::date
-          ), 0)::float8 AS this_month,
-          COALESCE(SUM(p.amount) FILTER (
-            WHERE p."paymentDate"::date >= (date_trunc('month', ${today}) - interval '1 month')::date
-              AND p."paymentDate"::date < date_trunc('month', ${today})::date
-          ), 0)::float8 AS previous_month
-        ${payments}`),
+      incomeByMonth(this.prisma, tenantId, year.id),
       this.prisma.$queryRaw<
         { outcome: string | null; total: number }[]
       >(Prisma.sql`
@@ -257,6 +229,7 @@ export class ExecutiveOverviewService {
       yearPlanSummary(this.prisma, tenantId, year.id),
     ]);
 
+    const month = calendar.as_of.slice(0, 7);
     const fee = breakdownRows.find((row) => row.is_fee);
     const monthly = breakdownRows.find((row) => !row.is_fee);
     const outcome = (name: string) =>
@@ -277,8 +250,8 @@ export class ExecutiveOverviewService {
         activeCourses: people.courses,
         expectedRevenue: kpi.expected,
         collectedRevenue: kpi.collected,
-        collectedThisMonth: paid.this_month,
-        collectedPreviousMonth: paid.previous_month,
+        collectedThisMonth: incomeOf(income, month).total,
+        collectedPreviousMonth: incomeOf(income, addMonths(month, -1)).total,
         overdueDebt: kpi.overdue_debt,
         overdueStudentsCount: kpi.overdue_students,
         collectionRate: rate(kpi.collected, kpi.expected),
@@ -310,7 +283,8 @@ export class ExecutiveOverviewService {
           }),
         ),
       },
-      revenueByMonth: byMonth,
+      /** Desde el primer pago del año escolar, aunque sea anterior a su inicio. */
+      revenueByMonth: yearIncome(income, startDate.slice(0, 7)),
       courses: courses.map((course) => ({
         canonicalCourseId: course.canonical_course_id,
         courseName: course.name,

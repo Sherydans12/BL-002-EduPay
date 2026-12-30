@@ -108,7 +108,10 @@ describe('Annual prepayment (e2e)', () => {
       })
       .set(bearer(token));
   const removeGroup = (id: number) =>
-    api().delete(`/api/payments/groups/${id}`).set(bearer());
+    api()
+      .delete(`/api/payments/groups/${id}`)
+      .set(bearer())
+      .send({ reason: 'Registrado por error' });
   const nothingRegistered = async (groups = 0) => {
     expect(await prisma.paymentGroup.count()).toBe(groups);
     expect(await prisma.annualPrepayment.count()).toBe(0);
@@ -732,7 +735,7 @@ describe('Annual prepayment (e2e)', () => {
       api()
         .put(`/api/charges/plan/${ctx.studentId}?academicYearId=${yearId}`)
         .set(bearer())
-        .send(body);
+        .send({ removalReason: 'Plan corregido', ...body });
     const workshop = await prisma.paymentConcept.create({
       data: { tenantId, name: 'Taller E2E', defaultAmount: 5000 },
     });

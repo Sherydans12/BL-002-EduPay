@@ -18,7 +18,10 @@ import {
   type PaymentGroup,
 } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { AcademicYearsService } from '../academic-years/academic-years.service';
+import {
+  AcademicYearsService,
+  institutionalDate,
+} from '../academic-years/academic-years.service';
 import { tenantContext } from '../core/tenant/tenant.context';
 import {
   activeDiscountIds,
@@ -451,12 +454,22 @@ export class ChargesService {
         );
       }
 
+      if (payment.chargeId && !targetChargeId)
+        throw new BadRequestException(
+          'Un pago siempre pertenece a una cuota: elige la que corresponde.',
+        );
+
       if (payment.chargeId) touchedChargeIds.add(payment.chargeId);
       if (targetChargeId) touchedChargeIds.add(targetChargeId);
 
+      if (!targetChargeId) continue;
+      const { conceptId } = await tx.charge.findUniqueOrThrow({
+        where: { id: targetChargeId },
+        select: { conceptId: true },
+      });
       await tx.payment.update({
         where: { id: allocation.paymentId },
-        data: { chargeId: targetChargeId },
+        data: { chargeId: targetChargeId, conceptId },
       });
     }
 
@@ -659,8 +672,7 @@ export class ChargesService {
       }),
     ]);
 
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = institutionalDate();
 
     const totalInvoiced = charges.reduce(
       (total, charge) =>
@@ -706,6 +718,7 @@ export class ChargesService {
   async updateStudentFinancialPlan(
     studentId: number,
     dto: UpdateFinancialPlanDto,
+    actor: { id: string; name: string },
     academicYearId?: number,
   ) {
     await this.requireStudent(studentId);
@@ -760,9 +773,18 @@ export class ChargesService {
 
         const deletedAt = new Date();
         if (chargesToDelete.length > 0) {
+          if (!dto.removalReason)
+            throw new BadRequestException(
+              'Indica por qué quitas cuotas del plan. Si no ves dónde escribirlo, actualiza la página.',
+            );
           await tx.charge.updateMany({
             where: { id: { in: chargesToDelete.map((charge) => charge.id) } },
-            data: { deletedAt },
+            data: {
+              deletedAt,
+              deletionReason: dto.removalReason,
+              deletedById: actor.id,
+              deletedByName: actor.name.slice(0, 200),
+            },
           });
         }
 

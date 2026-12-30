@@ -221,7 +221,7 @@ export default function ConceptosPage() {
 
         <div className="glass rounded-2xl border border-[var(--color-border)] p-4 shadow-sm">
           <span className="text-xs font-medium text-[var(--color-text-muted)]">
-            Total Facturado por Conceptos
+            Emitido por concepto
           </span>
           <p className="mt-2 font-mono text-2xl font-bold text-white">
             {formatCLP(stats.totalBilled)}
@@ -233,7 +233,7 @@ export default function ConceptosPage() {
 
         <div className="glass rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-4 shadow-sm">
           <span className="text-xs font-medium text-emerald-300">
-            Total Recaudado
+            Cobrado
           </span>
           <p className="mt-2 font-mono text-2xl font-bold text-emerald-400">
             {formatCLP(stats.totalCollected)}

@@ -1,12 +1,27 @@
-import { Injectable } from '@nestjs/common';
-import { ChargeStatus } from '@prisma/client';
-import { PrismaService } from '../prisma/prisma.service';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+
 import {
   paymentAcademicYearWhere,
   requireAcademicYear,
 } from '../academic-years/academic-years.service';
 import { yearPlanSummary } from '../charges/year-plan-summary';
-import { isMatriculaConcept } from '../common/concepts/concept-classifier.helper';
+import {
+  BILLED_AMOUNT,
+  CURRENT_ENROLLMENT,
+  currentOverdue,
+  enrollmentFeeCharge,
+  fillMonths,
+  incomeByMonth,
+  incomeOf,
+  receivedPayments,
+  revenueCharges,
+  yearIncome,
+} from '../common/billing/billing-sql';
+import { addMonths } from '../common/billing/payment-day';
+import { todayInChile } from '../common/today-in-chile';
+import { tenantContext } from '../core/tenant/tenant.context';
+import { PrismaService } from '../prisma/prisma.service';
 
 const MONTH_LABELS = [
   'Ene',
@@ -23,48 +38,47 @@ const MONTH_LABELS = [
   'Dic',
 ];
 
+/** `2026-12` → `Dic 26`. */
+const monthLabel = (month: string) =>
+  `${MONTH_LABELS[Number(month.slice(5, 7)) - 1]} ${month.slice(2, 4)}`;
+
+const percent = (part: number, total: number) =>
+  total > 0 ? Math.round((part / total) * 100) : 100;
+
 @Injectable()
 export class AnalyticsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Two different questions (ADR-0036): what the school year billed and
+   * collected, whatever the date, and what money came in each month.
+   */
   async getFinancialDashboard(academicYearId?: number) {
     const year =
       academicYearId === undefined
         ? undefined
         : await requireAcademicYear(this.prisma, academicYearId);
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonthStart = new Date(currentYear, now.getMonth(), 1);
-    const nextMonthStart = new Date(currentYear, now.getMonth() + 1, 1);
-    const prevMonthStart = new Date(currentYear, now.getMonth() - 1, 1);
-    const prevMonthEnd = currentMonthStart;
-    const yearStart = new Date(currentYear, 0, 1);
-    const nextYearStart = new Date(currentYear + 1, 0, 1);
+    const scope = tenantContext.getStore();
+    const tenantId = year?.tenantId ?? scope?.tenantId ?? null;
+    if (tenantId === null && !scope?.isSuperAdmin)
+      throw new BadRequestException('Selecciona un colegio.');
 
-    const enrollmentWhere = year
-      ? {
-          tenantId: year.tenantId,
-          academicYearId: year.id,
-        }
-      : undefined;
-    const paymentWhere = {
-      ...(year ? paymentAcademicYearWhere(year) : {}),
-      deletedAt: null,
-      OR: [
-        { paymentGroupId: null },
-        { paymentGroup: { is: { deletedAt: null } } },
-      ],
-    };
+    const month = todayInChile().slice(0, 7);
+    const revenue = revenueCharges(tenantId, year?.id);
+    const overdue = currentOverdue(new Date());
+    const isFee = await enrollmentFeeCharge(this.prisma, tenantId);
 
     const [
       totalActiveStudents,
       totalCourses,
-      currentMonthRevenueResult,
-      prevMonthRevenueResult,
-      yearCharges,
-      paymentsThisYear,
+      totalsByKind,
+      [debtors],
+      [fees],
+      income,
+      totalIncome,
+      [unassigned],
+      courses,
       recentPayments,
-      coursesWithCharges,
       plan,
     ] = await Promise.all([
       this.prisma.student.count({
@@ -73,7 +87,13 @@ export class AnalyticsService {
           ...(year
             ? {
                 tenantId: year.tenantId,
-                enrollments: { some: { ...enrollmentWhere, status: 'ACTIVE' } },
+                enrollments: {
+                  some: {
+                    tenantId: year.tenantId,
+                    academicYearId: year.id,
+                    status: 'ACTIVE',
+                  },
+                },
               }
             : {
                 status: 'ACTIVE',
@@ -87,69 +107,79 @@ export class AnalyticsService {
           ...(year ? { tenantId: year.tenantId, academicYearId: year.id } : {}),
         },
       }),
-      this.prisma.payment.aggregate({
+      this.prisma.$queryRaw<
+        Array<{
+          isFee: boolean;
+          expected: number;
+          collected: number;
+          overdue: number;
+        }>
+      >(Prisma.sql`
+        SELECT ${isFee} AS "isFee",
+               SUM(${BILLED_AMOUNT})::float8 AS expected,
+               SUM(c."paidAmount")::float8 AS collected,
+               COALESCE(SUM(c.amount - c."paidAmount") FILTER (WHERE ${overdue}), 0)::float8 AS overdue
+        ${revenue}
+        GROUP BY 1`),
+      this.prisma.$queryRaw<Array<{ students: number }>>(Prisma.sql`
+        SELECT COUNT(DISTINCT e."studentId")::int AS students
+        ${revenue} AND ${overdue}`),
+      this.prisma.$queryRaw<Array<{ issued: number; paid: number }>>(Prisma.sql`
+        SELECT COUNT(*)::int AS issued,
+               (COUNT(*) FILTER (WHERE t.collected >= t.expected AND (t.expected > 0 OR t.covered)))::int AS paid
+        FROM (
+          SELECT e.id,
+                 SUM(c.amount) AS expected,
+                 SUM(c."paidAmount") AS collected,
+                 BOOL_OR(c."prepaymentId" IS NOT NULL) AS covered
+          ${revenue} AND ${CURRENT_ENROLLMENT} AND ${isFee}
+          GROUP BY e.id
+        ) t`),
+      incomeByMonth(this.prisma, tenantId, year?.id),
+      incomeByMonth(this.prisma, tenantId),
+      this.prisma.$queryRaw<Array<{ count: number; total: number }>>(Prisma.sql`
+        SELECT COUNT(p.id)::int AS count, COALESCE(SUM(p.amount), 0)::float8 AS total
+        ${receivedPayments(tenantId)} AND p."chargeId" IS NULL`),
+      this.prisma.$queryRaw<
+        Array<{
+          courseId: number;
+          courseName: string;
+          yearLabel: string;
+          totalStudents: number;
+          expectedRevenue: number;
+          collectedRevenue: number;
+          overdueDebt: number;
+        }>
+      >(Prisma.sql`
+        SELECT co.id AS "courseId", co.name AS "courseName", ay.label AS "yearLabel",
+               (SELECT COUNT(*) FROM enrollments en
+                 JOIN students st ON st.id = en."studentId" AND st."deletedAt" IS NULL
+                WHERE en."courseId" = co.id AND en.status = 'ACTIVE')::int AS "totalStudents",
+               t.expected AS "expectedRevenue",
+               t.collected AS "collectedRevenue",
+               t.overdue AS "overdueDebt"
+        FROM (
+          SELECT e."courseId",
+                 SUM(${BILLED_AMOUNT})::float8 AS expected,
+                 SUM(c."paidAmount")::float8 AS collected,
+                 COALESCE(SUM(c.amount - c."paidAmount") FILTER (WHERE ${overdue}), 0)::float8 AS overdue
+          ${revenue}
+          GROUP BY e."courseId"
+        ) t
+        JOIN courses co ON co.id = t."courseId" AND co."deletedAt" IS NULL
+        JOIN academic_years ay ON ay.id = co."academicYearId"
+        ORDER BY t.collected DESC, co.id
+        LIMIT 5`),
+      this.prisma.payment.findMany({
         where: {
-          ...paymentWhere,
-          paymentDate: {
-            gte: currentMonthStart,
-            lt: nextMonthStart,
-          },
-        },
-        _sum: { amount: true },
-        _count: { id: true },
-      }),
-      this.prisma.payment.aggregate({
-        where: {
-          ...paymentWhere,
-          paymentDate: {
-            gte: prevMonthStart,
-            lt: prevMonthEnd,
-          },
-        },
-        _sum: { amount: true },
-      }),
-      this.prisma.charge.findMany({
-        where: {
+          ...(year ? paymentAcademicYearWhere(year) : {}),
           deletedAt: null,
-          status: { not: ChargeStatus.CANCELLED },
-          ...(year
-            ? {
-                tenantId: year.tenantId,
-                enrollment: {
-                  tenantId: year.tenantId,
-                  academicYearId: year.id,
-                },
-              }
-            : { createdAt: { gte: yearStart, lt: nextYearStart } }),
+          OR: [
+            { paymentGroupId: null },
+            { paymentGroup: { is: { deletedAt: null } } },
+          ],
         },
-        select: {
-          id: true,
-          amount: true,
-          paidAmount: true,
-          dueDate: true,
-          status: true,
-          studentId: true,
-          concept: { select: { name: true } },
-          isEnrollmentFee: true,
-          prepaymentId: true,
-        },
-      }),
-      this.prisma.payment.findMany({
-        where: {
-          ...paymentWhere,
-          paymentDate: {
-            gte: yearStart,
-            lt: nextYearStart,
-          },
-        },
-        select: {
-          amount: true,
-          paymentDate: true,
-        },
-      }),
-      this.prisma.payment.findMany({
-        where: paymentWhere,
-        orderBy: { paymentDate: 'desc' },
+        orderBy: [{ paymentDate: 'desc' }, { id: 'desc' }],
         take: 6,
         select: {
           id: true,
@@ -157,10 +187,7 @@ export class AnalyticsService {
           paymentDate: true,
           method: true,
           student: {
-            select: {
-              name: true,
-              course: { select: { name: true } },
-            },
+            select: { name: true, course: { select: { name: true } } },
           },
           payerName: true,
           charge: {
@@ -170,275 +197,87 @@ export class AnalyticsService {
           },
         },
       }),
-      year
-        ? this.prisma.course.findMany({
-            where: {
-              deletedAt: null,
-              tenantId: year.tenantId,
-              academicYearId: year.id,
-            },
-            select: {
-              id: true,
-              name: true,
-              enrollments: {
-                where: { ...enrollmentWhere, student: { deletedAt: null } },
-                select: {
-                  status: true,
-                  charges: {
-                    where: {
-                      deletedAt: null,
-                      status: { not: ChargeStatus.CANCELLED },
-                    },
-                    select: {
-                      amount: true,
-                      paidAmount: true,
-                      dueDate: true,
-                      status: true,
-                    },
-                  },
-                },
-              },
-            },
-          })
-        : this.prisma.course.findMany({
-            where: { deletedAt: null },
-            select: {
-              id: true,
-              name: true,
-              students: {
-                where: { deletedAt: null },
-                select: {
-                  enrollments: {
-                    where: { status: 'INACTIVE' },
-                    select: { courseId: true },
-                  },
-                  charges: {
-                    where: {
-                      deletedAt: null,
-                      status: { not: ChargeStatus.CANCELLED },
-                    },
-                    select: {
-                      amount: true,
-                      paidAmount: true,
-                      dueDate: true,
-                      status: true,
-                    },
-                  },
-                },
-              },
-            },
-          }),
       // Without a year there is no single plan to complete.
       year ? yearPlanSummary(this.prisma, year.tenantId, year.id) : null,
     ]);
 
-    // Segmentación Blindada de Cargos (Matrículas vs Mensualidades / Otros)
-    let totalOverdueDebt = 0;
-    const overdueStudentIds = new Set<number>();
-    let totalExpectedRevenue = 0;
+    const none = { expected: 0, collected: 0, overdue: 0 };
+    const fee = totalsByKind.find((row) => row.isFee) ?? none;
+    const monthly = totalsByKind.find((row) => !row.isFee) ?? none;
+    const totalExpectedRevenue = fee.expected + monthly.expected;
+    const collectedRevenue = fee.collected + monthly.collected;
 
-    // Métricas específicas de Matrícula
-    const matriculaStudentMap = new Map<
-      number,
-      { expected: number; paid: number; covered: boolean }
-    >();
-
-    // Métricas específicas de Mensualidades
-    let monthlyExpected = 0;
-    let monthlyCollected = 0;
-    let monthlyOverdue = 0;
-
-    for (const charge of yearCharges) {
-      totalExpectedRevenue += charge.amount;
-      const isDue = charge.dueDate <= now;
-      const pending = Math.max(0, charge.amount - charge.paidAmount);
-      const isOverdue =
-        charge.status === ChargeStatus.OVERDUE || (isDue && pending > 0);
-
-      if (isOverdue) {
-        totalOverdueDebt += pending;
-        overdueStudentIds.add(charge.studentId);
-      }
-
-      const isMatr =
-        charge.isEnrollmentFee || isMatriculaConcept(charge.concept?.name);
-
-      if (isMatr) {
-        const current = matriculaStudentMap.get(charge.studentId) || {
-          expected: 0,
-          paid: 0,
-          covered: false,
-        };
-        current.expected += charge.amount;
-        current.paid += charge.paidAmount;
-        // Covered by the annual prepayment: settled with amount 0 (ADR-0034).
-        current.covered ||= charge.prepaymentId !== null;
-        matriculaStudentMap.set(charge.studentId, current);
-      } else {
-        monthlyExpected += charge.amount;
-        monthlyCollected += charge.paidAmount;
-        if (isOverdue) {
-          monthlyOverdue += pending;
-        }
-      }
-    }
-
-    // Cálculo consolidado de Salud de Matrícula
-    let matriculaPaidStudentsCount = 0;
-    let matriculaPendingStudentsCount = 0;
-    let matriculaTotalExpected = 0;
-    let matriculaTotalCollected = 0;
-
-    for (const [, val] of matriculaStudentMap) {
-      matriculaTotalExpected += val.expected;
-      matriculaTotalCollected += val.paid;
-      if (val.paid >= val.expected && (val.expected > 0 || val.covered)) {
-        matriculaPaidStudentsCount++;
-      } else {
-        matriculaPendingStudentsCount++;
-      }
-    }
-
-    const matriculaStudentsTotal = matriculaStudentMap.size;
-    const matriculaHealthRate =
-      matriculaStudentsTotal > 0
-        ? Math.round(
-            (matriculaPaidStudentsCount / matriculaStudentsTotal) * 100,
-          )
-        : 100;
-
-    // Cálculo consolidado de Salud de Mensualidades
-    const monthlyHealthRate =
-      monthlyExpected > 0
-        ? Math.round((monthlyCollected / monthlyExpected) * 100)
-        : 100;
-
-    // Alumnos al día vs morosos
-    const alumnosMorososCount = overdueStudentIds.size;
-    const alumnosAlDiaCount = Math.max(
-      0,
-      totalActiveStudents - alumnosMorososCount,
-    );
-
-    // Ingresos mensuales
-    const revenueByMonth = MONTH_LABELS.map((month) => ({
-      month,
-      total: 0,
-    }));
-
-    let yearToDateRevenue = 0;
-    for (const payment of paymentsThisYear) {
-      yearToDateRevenue += payment.amount;
-      const monthIndex = payment.paymentDate.getMonth();
-      revenueByMonth[monthIndex].total += payment.amount;
-    }
-
-    const currentMonthRevenue = currentMonthRevenueResult._sum.amount ?? 0;
-    const prevMonthRevenue = prevMonthRevenueResult._sum.amount ?? 0;
-    const currentMonthTransactions = currentMonthRevenueResult._count.id ?? 0;
-
-    const collectedAgainstPlan = year
-      ? yearCharges.reduce((sum, charge) => sum + charge.paidAmount, 0)
-      : yearToDateRevenue;
-    const collectionRate =
-      totalExpectedRevenue > 0
-        ? Math.round((collectedAgainstPlan / totalExpectedRevenue) * 100)
-        : 100;
-
-    const monthOverMonthGrowth =
-      prevMonthRevenue > 0
-        ? Math.round(
-            ((currentMonthRevenue - prevMonthRevenue) / prevMonthRevenue) * 100,
-          )
-        : currentMonthRevenue > 0
-          ? 100
-          : 0;
-
-    // Top Courses by Collection
-    const topCourses = coursesWithCharges
-      .map((c) => {
-        let expected = 0;
-        let collected = 0;
-        let overdue = 0;
-
-        const roster = 'enrollments' in c ? c.enrollments : c.students;
-        for (const student of roster) {
-          for (const charge of student.charges) {
-            expected += charge.amount;
-            collected += charge.paidAmount;
-            const isDue = charge.dueDate <= now;
-            const pending = Math.max(0, charge.amount - charge.paidAmount);
-            if (
-              charge.status === ChargeStatus.OVERDUE ||
-              (isDue && pending > 0)
-            ) {
-              overdue += pending;
-            }
-          }
-        }
-
-        const rate =
-          expected > 0 ? Math.round((collected / expected) * 100) : 100;
-
-        return {
-          courseId: c.id,
-          courseName: c.name,
-          totalStudents:
-            'enrollments' in c
-              ? c.enrollments.filter(({ status }) => status === 'ACTIVE').length
-              : c.students.filter(
-                  ({ enrollments }) =>
-                    !enrollments.some(({ courseId }) => courseId === c.id),
-                ).length,
-          expectedRevenue: expected,
-          collectedRevenue: collected,
-          overdueDebt: overdue,
-          collectionRate: rate,
-        };
-      })
-      .sort((a, b) => b.collectedRevenue - a.collectedRevenue)
-      .slice(0, 5);
-
-    const formattedRecentPayments = recentPayments.map((p) => ({
-      id: p.id,
-      amount: p.amount,
-      paymentDate: p.paymentDate.toISOString(),
-      method: p.method,
-      studentName: p.student.name,
-      courseName:
-        p.charge?.enrollment.course.name ?? p.student.course?.name ?? '—',
-      payerName: p.payerName ?? 'Apoderado',
-    }));
+    const current = incomeOf(income, month);
+    const previous = incomeOf(income, addMonths(month, -1));
+    const months = year
+      ? yearIncome(income, year.startDate.toISOString().slice(0, 7))
+      : fillMonths(income, addMonths(month, -11), month);
 
     return {
       totalActiveStudents,
       totalCourses,
-      currentMonthRevenue,
-      prevMonthRevenue,
-      monthOverMonthGrowth,
-      currentMonthTransactions,
-      yearToDateRevenue,
-      totalOverdueDebt,
+      /** Payments received this month for the chosen year. */
+      currentMonthRevenue: current.total,
+      currentMonthTransactions: current.count,
+      prevMonthRevenue: previous.total,
+      monthOverMonthGrowth:
+        previous.total > 0
+          ? Math.round(
+              ((current.total - previous.total) / previous.total) * 100,
+            )
+          : current.total > 0
+            ? 100
+            : 0,
+      /** Everything received this month, whatever the school year. */
+      currentMonthIncome: incomeOf(totalIncome, month).total,
+      /** Kept for the previous FRONT; it showed the calendar year. */
+      yearToDateRevenue: income
+        .filter((item) => item.month.startsWith(month.slice(0, 4)))
+        .reduce((sum, item) => sum + item.total, 0),
+      /** Collected on the charges of the year, whatever the payment date. */
+      collectedRevenue,
       totalExpectedRevenue,
-      collectionRate,
-      alumnosAlDiaCount,
-      alumnosMorososCount,
-      revenueByMonth,
-      topCourses,
-      recentPayments: formattedRecentPayments,
+      totalOverdueDebt: fee.overdue + monthly.overdue,
+      collectionRate: percent(collectedRevenue, totalExpectedRevenue),
+      alumnosAlDiaCount: Math.max(0, totalActiveStudents - debtors.students),
+      alumnosMorososCount: debtors.students,
+      revenueByMonth: months.map(({ month: key, total }) => ({
+        month: monthLabel(key),
+        total,
+      })),
+      /** Payments without a charge: they belong to no school year. */
+      unassignedPayments: unassigned,
+      topCourses: courses.map(({ yearLabel, courseName, ...course }) => ({
+        ...course,
+        courseName: year ? courseName : `${courseName} · ${yearLabel}`,
+        collectionRate: percent(
+          course.collectedRevenue,
+          course.expectedRevenue,
+        ),
+      })),
+      recentPayments: recentPayments.map((p) => ({
+        id: p.id,
+        amount: p.amount,
+        paymentDate: p.paymentDate.toISOString(),
+        method: p.method,
+        studentName: p.student.name,
+        courseName:
+          p.charge?.enrollment.course.name ?? p.student.course?.name ?? '—',
+        payerName: p.payerName ?? 'Apoderado',
+      })),
       matriculaBreakdown: {
-        totalStudentsWithMatricula: matriculaStudentsTotal,
-        paidStudentsCount: matriculaPaidStudentsCount,
-        pendingStudentsCount: matriculaPendingStudentsCount,
-        totalExpectedAmount: matriculaTotalExpected,
-        totalCollectedAmount: matriculaTotalCollected,
-        healthRate: matriculaHealthRate,
+        totalStudentsWithMatricula: fees.issued,
+        paidStudentsCount: fees.paid,
+        pendingStudentsCount: fees.issued - fees.paid,
+        totalExpectedAmount: fee.expected,
+        totalCollectedAmount: fee.collected,
+        healthRate: percent(fees.paid, fees.issued),
       },
       mensualidadesBreakdown: {
-        totalExpectedAmount: monthlyExpected,
-        totalCollectedAmount: monthlyCollected,
-        totalOverdueAmount: monthlyOverdue,
-        healthRate: monthlyHealthRate,
+        totalExpectedAmount: monthly.expected,
+        totalCollectedAmount: monthly.collected,
+        totalOverdueAmount: monthly.overdue,
+        healthRate: percent(monthly.collected, monthly.expected),
       },
       monthlyPlan: plan && {
         coverage: plan.coverage,

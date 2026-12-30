@@ -23,6 +23,7 @@ import { lockCharges } from '../charges/charge-lock';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { buildPaymentGroupsWorkbookBuffer } from '../common/excel/payment-groups-sheet.export';
 import { MailService } from '../mail/mail.service';
+import { paymentDay, paymentDayRange } from '../common/billing/payment-day';
 import { PrismaService } from '../prisma/prisma.service';
 import { AttachBoletaDto } from './dto/attach-boleta.dto';
 import { CreatePaymentBatchDto } from './dto/create-payment-batch.dto';
@@ -210,6 +211,45 @@ export class PaymentsService implements OnModuleInit {
     }
   }
 
+  /**
+   * Adds the amount to its charge, already locked. A payment always belongs to
+   * a charge and takes its concept (ADR-0036).
+   */
+  private async applyToCharge(
+    tx: Prisma.TransactionClient,
+    {
+      chargeId,
+      studentId,
+      amount,
+    }: { chargeId: number; studentId: number; amount: number },
+  ): Promise<{ conceptId: number }> {
+    const charge = await tx.charge.findFirst({
+      where: { id: chargeId, studentId, deletedAt: null },
+      select: {
+        id: true,
+        conceptId: true,
+        amount: true,
+        paidAmount: true,
+        status: true,
+        isEnrollmentFee: true,
+      },
+    });
+    if (!charge) throw new NotFoundException(RELATED_RECORD_NOT_FOUND);
+    if (charge.status === ChargeStatus.CANCELLED)
+      throw new BadRequestException('No se puede pagar una cuota anulada');
+    this.assertChargeAcceptsPayment(charge, amount);
+
+    const paidAmount = charge.paidAmount + amount;
+    await tx.charge.update({
+      where: { id: charge.id },
+      data: {
+        paidAmount,
+        status: this.resolveChargeStatus(charge.amount, paidAmount),
+      },
+    });
+    return { conceptId: charge.conceptId };
+  }
+
   private async recalculateCharges(
     tx: Prisma.TransactionClient,
     chargeIds: Array<number | null | undefined>,
@@ -248,7 +288,11 @@ export class PaymentsService implements OnModuleInit {
   }
 
   async create(dto: CreatePaymentDto, boletaFileUrl?: string) {
-    await this.assertPaymentRelationsExist(dto.studentId, dto.conceptId);
+    await this.assertPaymentRelationsExist(
+      dto.studentId,
+      dto.conceptId,
+      dto.chargeId,
+    );
 
     const paymentDate = new Date(dto.paymentDate);
     const resolvedBoletaUrl = boletaFileUrl ?? null;
@@ -256,6 +300,7 @@ export class PaymentsService implements OnModuleInit {
     const isBoletaPending = !boletaNumber;
 
     const payment = await this.prisma.$transaction(async (tx) => {
+      await lockCharges(tx, [dto.chargeId]);
       const group = await tx.paymentGroup.create({
         data: {
           totalAmount: dto.amount,
@@ -269,6 +314,7 @@ export class PaymentsService implements OnModuleInit {
         },
       });
 
+      const { conceptId } = await this.applyToCharge(tx, dto);
       return tx.payment.create({
         data: {
           amount: dto.amount,
@@ -276,7 +322,8 @@ export class PaymentsService implements OnModuleInit {
           source: PaymentSource.MANUAL,
           paymentDate,
           studentId: dto.studentId,
-          conceptId: dto.conceptId || null,
+          conceptId,
+          chargeId: dto.chargeId,
           paymentGroupId: group.id,
           payerName: dto.payerName || null,
           payerRut: dto.payerRut || null,
@@ -372,6 +419,7 @@ export class PaymentsService implements OnModuleInit {
       });
 
       for (const allocation of dto.allocations) {
+        const { conceptId } = await this.applyToCharge(tx, allocation);
         await tx.payment.create({
           data: {
             amount: allocation.amount,
@@ -379,55 +427,14 @@ export class PaymentsService implements OnModuleInit {
             source: PaymentSource.MANUAL,
             paymentDate,
             studentId: allocation.studentId,
-            conceptId: allocation.conceptId,
-            chargeId: allocation.chargeId ?? null,
+            conceptId,
+            chargeId: allocation.chargeId,
             paymentGroupId: group.id,
             boletaFileUrl: null,
             boletaNumber: null,
             notes: null,
           },
         });
-
-        if (allocation.chargeId) {
-          const charge = await tx.charge.findFirst({
-            where: {
-              id: allocation.chargeId,
-              studentId: allocation.studentId,
-              deletedAt: null,
-            },
-            select: {
-              id: true,
-              amount: true,
-              paidAmount: true,
-              status: true,
-              isEnrollmentFee: true,
-            },
-          });
-
-          if (!charge) {
-            throw new NotFoundException(RELATED_RECORD_NOT_FOUND);
-          }
-          if (charge.status === ChargeStatus.CANCELLED) {
-            throw new BadRequestException(
-              'No se puede pagar una cuota anulada',
-            );
-          }
-          this.assertChargeAcceptsPayment(charge, allocation.amount);
-
-          const nextPaidAmount = charge.paidAmount + allocation.amount;
-          const nextStatus =
-            nextPaidAmount >= charge.amount
-              ? ChargeStatus.PAID
-              : ChargeStatus.PARTIALLY_PAID;
-
-          await tx.charge.update({
-            where: { id: charge.id },
-            data: {
-              paidAmount: nextPaidAmount,
-              status: nextStatus,
-            },
-          });
-        }
       }
 
       return tx.paymentGroup.findUniqueOrThrow({
@@ -609,18 +616,32 @@ export class PaymentsService implements OnModuleInit {
   ) {
     const group = await this.prisma.paymentGroup.findFirst({
       where: { id, deletedAt: null },
-      select: { id: true },
+      select: { source: true, method: true, paymentDate: true },
     });
 
     if (!group) {
       throw new NotFoundException(`PaymentGroup #${id} not found`);
     }
 
+    const day = dto.paymentDate?.slice(0, 10);
+    const changesMethod = Boolean(dto.method && dto.method !== group.method);
+    // The form may also resend the stored UTC day of a Webpay payment.
+    const changesDate = Boolean(
+      day &&
+      day !== paymentDay(group.paymentDate) &&
+      day !== group.paymentDate.toISOString().slice(0, 10),
+    );
+    if (group.source === PaymentSource.PORTAL && (changesMethod || changesDate))
+      throw new ConflictException(
+        'El medio y la fecha de un pago del Portal los confirma Webpay y no se pueden cambiar.',
+      );
+
     const trimmedBoletaNumber = dto.boletaNumber?.trim();
     const data: Prisma.PaymentGroupUpdateInput = {};
 
-    if (dto.method) data.method = dto.method;
-    if (dto.paymentDate) data.paymentDate = new Date(dto.paymentDate);
+    // An unchanged day keeps the real time of the payment.
+    if (changesMethod) data.method = dto.method;
+    if (changesDate) data.paymentDate = new Date(day!);
     if (dto.notes !== undefined) data.notes = dto.notes.trim() || null;
     if (trimmedBoletaNumber !== undefined) {
       data.boletaNumber = trimmedBoletaNumber || null;
@@ -638,14 +659,12 @@ export class PaymentsService implements OnModuleInit {
         data,
       });
 
-      if (dto.method || dto.paymentDate) {
+      if (changesMethod || changesDate) {
         await tx.payment.updateMany({
           where: { paymentGroupId: id, deletedAt: null },
           data: {
-            ...(dto.method ? { method: dto.method } : {}),
-            ...(dto.paymentDate
-              ? { paymentDate: new Date(dto.paymentDate) }
-              : {}),
+            ...(changesMethod ? { method: dto.method } : {}),
+            ...(changesDate ? { paymentDate: new Date(day!) } : {}),
           },
         });
       }
@@ -725,15 +744,7 @@ export class PaymentsService implements OnModuleInit {
       where.isBoletaPending = isBoletaPending;
     }
 
-    if (dateFrom || dateTo) {
-      where.paymentDate = {};
-      if (dateFrom) where.paymentDate.gte = new Date(dateFrom);
-      if (dateTo) {
-        const end = new Date(dateTo);
-        end.setHours(23, 59, 59, 999);
-        where.paymentDate.lte = end;
-      }
-    }
+    Object.assign(where, paymentDayRange(dateFrom, dateTo));
 
     where.payments = { some: lineWhere };
     return where;
@@ -752,7 +763,9 @@ export class PaymentsService implements OnModuleInit {
       deletedAt: null,
       student: year
         ? { tenantId: year.tenantId }
-        : { deletedAt: null, ...(courseId ? { courseId } : {}) },
+        : courseId
+          ? { courseId }
+          : {},
       ...(year ? paymentAcademicYearWhere(year, courseId) : {}),
     };
   }
@@ -808,15 +821,7 @@ export class PaymentsService implements OnModuleInit {
       ...(method ? { method } : {}),
     };
 
-    if (dateFrom || dateTo) {
-      where.paymentDate = {};
-      if (dateFrom) where.paymentDate.gte = new Date(dateFrom);
-      if (dateTo) {
-        const end = new Date(dateTo);
-        end.setHours(23, 59, 59, 999);
-        where.paymentDate.lte = end;
-      }
-    }
+    Object.assign(where, paymentDayRange(dateFrom, dateTo));
 
     const [data, total] = await Promise.all([
       this.prisma.payment.findMany({
@@ -988,7 +993,11 @@ export class PaymentsService implements OnModuleInit {
     );
   }
 
-  async removeGroup(id: number, actor: { id: string; name: string }) {
+  async removeGroup(
+    id: number,
+    actor: { id: string; name: string },
+    reason: string,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       const group = await tx.paymentGroup.findFirst({
         where: { id, deletedAt: null },
@@ -1011,7 +1020,12 @@ export class PaymentsService implements OnModuleInit {
 
       const updatedGroup = await tx.paymentGroup.update({
         where: { id },
-        data: { deletedAt },
+        data: {
+          deletedAt,
+          deletionReason: reason,
+          deletedById: actor.id,
+          deletedByName: actor.name.slice(0, 200),
+        },
       });
 
       await tx.payment.updateMany({
@@ -1068,15 +1082,7 @@ export class PaymentsService implements OnModuleInit {
       paymentGroup: { is: { deletedAt: null } },
       ...(await this.paymentLineWhere({ academicYearId })),
     };
-    if (dateFrom || dateTo) {
-      where.paymentDate = {};
-      if (dateFrom) where.paymentDate.gte = new Date(dateFrom);
-      if (dateTo) {
-        const end = new Date(dateTo);
-        end.setHours(23, 59, 59, 999);
-        where.paymentDate.lte = end;
-      }
-    }
+    Object.assign(where, paymentDayRange(dateFrom, dateTo));
 
     const payments = await this.prisma.payment.findMany({
       where,

@@ -13,7 +13,7 @@ import { AuthService } from '../src/auth/auth.service';
 import { tenantContext } from '../src/core/tenant/tenant.context';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createE2eApp } from './helpers/create-e2e-app';
-import { resetE2eDatabase } from './helpers/seed-e2e-db';
+import { createE2eCharge, resetE2eDatabase } from './helpers/seed-e2e-db';
 
 const TENANT_A = 'colegio-conquistadores';
 const TENANT_B = 'colegio-alterno-e2e';
@@ -54,6 +54,11 @@ describe('Descarga protegida de boletas (e2e)', () => {
   let paymentWithTraversalId: number;
   let groupWithExternalUrlId: number;
   let paymentWithExternalUrlId: number;
+
+  const chargeOfA = () =>
+    tenantContext.run({ tenantId: TENANT_A, isSuperAdmin: false }, () =>
+      createE2eCharge(prisma, studentAId, conceptAId, 50000),
+    );
 
   beforeAll(async () => {
     previousUploadDir = process.env.UPLOAD_DIR;
@@ -212,7 +217,11 @@ describe('Descarga protegida de boletas (e2e)', () => {
       .field(
         'allocations',
         JSON.stringify([
-          { studentId: studentAId, conceptId: conceptAId, amount: 50000 },
+          {
+            studentId: studentAId,
+            chargeId: await chargeOfA(),
+            amount: 50000,
+          },
         ]),
       )
       .attach('boleta', SYNTHETIC_PDF, {
@@ -237,7 +246,11 @@ describe('Descarga protegida de boletas (e2e)', () => {
       .field(
         'allocations',
         JSON.stringify([
-          { studentId: studentAId, conceptId: conceptAId, amount: 50000 },
+          {
+            studentId: studentAId,
+            chargeId: await chargeOfA(),
+            amount: 50000,
+          },
         ]),
       )
       .expect(201);
@@ -266,7 +279,7 @@ describe('Descarga protegida de boletas (e2e)', () => {
             method: 'CASH',
             paymentDate: new Date('2026-07-12'),
             studentId: studentAId,
-            conceptId: conceptAId,
+            chargeId: await chargeOfA(),
             paymentGroupId: traversalGroup.id,
           },
         });
@@ -290,7 +303,7 @@ describe('Descarga protegida de boletas (e2e)', () => {
             method: 'TRANSFER',
             paymentDate: new Date('2026-07-13'),
             studentId: studentAId,
-            conceptId: conceptAId,
+            chargeId: await chargeOfA(),
             paymentGroupId: externalGroup.id,
           },
         });

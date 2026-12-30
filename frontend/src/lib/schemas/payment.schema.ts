@@ -47,8 +47,7 @@ export const paymentAllocationSchema = z.object({
   chargeId: z
     .number({ error: "Debe seleccionar una cuota" })
     .int()
-    .positive("Debe seleccionar una cuota")
-    .optional(),
+    .positive("Debe seleccionar una cuota"),
   amount: z
     .number({ error: "Monto requerido" })
     .int("El monto debe ser un número entero")
