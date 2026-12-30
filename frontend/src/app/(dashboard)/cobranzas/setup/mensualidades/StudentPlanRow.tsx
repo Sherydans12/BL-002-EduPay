@@ -1,19 +1,18 @@
 import Link from "next/link";
-import {
-  DiscountSelect,
-  MoneyInput,
-  PercentInput,
-} from "@/components/price-fields";
+import { MoneyInput, PercentInput } from "@/components/amount-inputs";
+import { DiscountSelect, discountDraft } from "@/components/price-fields";
 import type { CoursePlanStudent, Discount } from "@/lib/api";
 import { formatPercent } from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 import {
   describePlan,
+  priceDiscount,
   priceError,
   pricePercent,
   reasonName,
   repeatPrevious,
   withDiscount,
+  withDiscountAmount,
   withPercent,
   type Price,
 } from "@/lib/monthly-plan";
@@ -100,7 +99,11 @@ export function StudentPlanRow({
   const custom = editable && (price.discountId || price.amount !== price.listAmount);
 
   return (
-    <li className="grid gap-x-6 gap-y-3 px-5 py-4 xl:grid-cols-[minmax(0,1fr)_29rem]">
+    <li
+      className={`grid gap-x-6 gap-y-3 px-5 py-4 ${
+        editable && included ? "" : "xl:grid-cols-[minmax(0,1fr)_24rem]"
+      }`}
+    >
       <div className="flex min-w-0 items-start gap-3">
         {editable ? (
           <input
@@ -157,8 +160,8 @@ export function StudentPlanRow({
           para crear su plan.
         </p>
       ) : editable && included ? (
-        <div>
-          <div className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3 sm:grid-cols-[minmax(0,1fr)_5.5rem_7.5rem]">
+        <div className="max-w-3xl sm:pl-8">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_5.5rem_8rem_8rem]">
             <div className="col-span-2 sm:col-span-1">
               <DiscountSelect
                 id={`${id}-discount`}
@@ -166,31 +169,44 @@ export function StudentPlanRow({
                 noneLabel="Mensualidad normal"
                 value={price.discountId}
                 discounts={discounts}
-                draft={{
-                  name: previous?.percent ? reasonName(previous.reason) : "",
-                  percent: pricePercent(price) || null,
-                }}
+                draft={discountDraft(
+                  price,
+                  previous?.percent ? reasonName(previous.reason) : "",
+                )}
                 disabled={disabled}
-                onSelect={(discount) => onPrice(withDiscount(price, discount))}
+                onSelect={(discount, amount) =>
+                  onPrice(withDiscount(price, discount, amount))
+                }
                 onCreated={onDiscountCreated}
                 className={custom ? "border-blue-400" : undefined}
               />
             </div>
             <PercentInput
-              aria-label={`Rebaja de ${name}`}
+              aria-label={`Rebaja en porcentaje de ${name}`}
               value={pricePercent(price)}
               disabled={disabled}
               onCommit={(percent) => onPrice(withPercent(price, percent))}
             />
             <MoneyInput
-              aria-label={`Mensualidad de ${name}`}
-              value={price.amount}
+              prefix="−$"
+              placeholder="0"
+              aria-label={`Rebaja en pesos de ${name}`}
+              value={priceDiscount(price) || null}
               disabled={disabled}
-              aria-invalid={Boolean(error)}
-              aria-describedby={error ? `${id}-error` : undefined}
-              onCommit={(amount) => onPrice({ ...price, amount })}
-              className="font-semibold"
+              onCommit={(amount) => onPrice(withDiscountAmount(price, amount))}
             />
+            <div className="col-span-2 sm:col-span-1">
+              <MoneyInput
+                prefix="= $"
+                aria-label={`Mensualidad de ${name}`}
+                value={price.amount}
+                disabled={disabled}
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? `${id}-error` : undefined}
+                onCommit={(amount) => onPrice({ ...price, amount })}
+                className="font-semibold"
+              />
+            </div>
           </div>
           {error && (
             <p id={`${id}-error`} className="mt-1 text-sm text-red-300">

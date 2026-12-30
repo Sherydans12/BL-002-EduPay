@@ -1,3 +1,4 @@
+import { conceptWithYear } from "@/lib/charge-state";
 import { UserMinus } from "lucide-react";
 
 import type { StudentWithdrawal } from "@/lib/api";
@@ -38,7 +39,7 @@ export function WithdrawalHistory({
                   <ul className="space-y-1 pt-1">
                     {withdrawal.items.map((item) => (
                       <li key={item.chargeId}>
-                        {item.conceptName} {item.academicYearLabel} · vence{" "}
+                        {conceptWithYear(item.conceptName, item.academicYearLabel)} · vence{" "}
                         {formatCivilDate(item.dueDate)} · anulado{" "}
                         {formatCLP(item.cancelledAmount)}
                         {item.paidAmount > 0 &&

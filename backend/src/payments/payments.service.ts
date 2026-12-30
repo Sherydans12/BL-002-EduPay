@@ -20,6 +20,7 @@ import {
   requireAcademicYear,
 } from '../academic-years/academic-years.service';
 import { lockCharges } from '../charges/charge-lock';
+import { chargeStatus } from '../charges/charge-status';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { buildPaymentGroupsWorkbookBuffer } from '../common/excel/payment-groups-sheet.export';
 import { MailService } from '../mail/mail.service';
@@ -55,6 +56,8 @@ const paymentLineInclude = {
   concept: true,
   charge: {
     select: {
+      amount: true,
+      dueDate: true,
       isEnrollmentFee: true,
       prepaymentId: true,
       enrollment: {
@@ -178,15 +181,6 @@ export class PaymentsService implements OnModuleInit {
     );
   }
 
-  private resolveChargeStatus(
-    amount: number,
-    paidAmount: number,
-  ): ChargeStatus {
-    if (paidAmount >= amount) return ChargeStatus.PAID;
-    if (paidAmount > 0) return ChargeStatus.PARTIALLY_PAID;
-    return ChargeStatus.PENDING;
-  }
-
   /**
    * ADR-0033: a settled charge never takes another payment. Paying more than
    * the balance stays allowed for installments (credit in favour), but not for
@@ -231,6 +225,7 @@ export class PaymentsService implements OnModuleInit {
         amount: true,
         paidAmount: true,
         status: true,
+        dueDate: true,
         isEnrollmentFee: true,
       },
     });
@@ -244,7 +239,7 @@ export class PaymentsService implements OnModuleInit {
       where: { id: charge.id },
       data: {
         paidAmount,
-        status: this.resolveChargeStatus(charge.amount, paidAmount),
+        status: chargeStatus(charge, paidAmount),
       },
     });
     return { conceptId: charge.conceptId };
@@ -259,7 +254,7 @@ export class PaymentsService implements OnModuleInit {
 
     const charges = await tx.charge.findMany({
       where: { id: { in: uniqueChargeIds }, deletedAt: null },
-      select: { id: true, amount: true, status: true },
+      select: { id: true, amount: true, status: true, dueDate: true },
     });
 
     for (const charge of charges) {
@@ -277,11 +272,7 @@ export class PaymentsService implements OnModuleInit {
         where: { id: charge.id },
         data: {
           paidAmount,
-          // A cancelled charge never becomes debt again (ADR-0032).
-          status:
-            charge.status === ChargeStatus.CANCELLED
-              ? ChargeStatus.CANCELLED
-              : this.resolveChargeStatus(charge.amount, paidAmount),
+          status: chargeStatus(charge, paidAmount),
         },
       });
     }

@@ -8,7 +8,7 @@ Trabaja con el **Año de trabajo** elegido arriba. Para 2027, selecciónalo ante
 
 1. Revisa **Mensualidad normal del colegio**: concepto, monto, primer mes, número de cuotas y día de vencimiento. Vale para todos los cursos que emitas a continuación.
 2. Elige el curso. Todos parten con el valor normal.
-3. Cambia solo a quienes pagan otro monto. Puedes elegir un descuento, escribir el porcentaje o escribir el monto; los otros dos se ajustan.
+3. Cambia solo a quienes pagan otro monto. Elige un descuento y, si hace falta, escribe el porcentaje, la rebaja en pesos o el monto a cobrar; los otros se calculan.
 4. Desmarca a quien aún no quieras configurar. Queda en **Sin mensualidades**.
 5. **Revisar y crear cuotas** muestra el total, las excepciones y los casos que conviene mirar. Al confirmar se crean las cuotas.
 6. **Seguir con…** abre el próximo curso pendiente.
@@ -28,7 +28,7 @@ Las familias ven las cuotas en el Portal de inmediato. Si un dato del curso camb
 
 ## Descuentos
 
-Se administran en **Conceptos de Pago → Descuentos**, o con **+ Nuevo descuento…** desde cualquier lista. Cada uno tiene un nombre y un porcentaje sugerido opcional, por ejemplo «Segundo hijo» 15% o «Funcionario». El porcentaje se puede cambiar en cada alumno.
+Se administran en **Conceptos de Pago → Descuentos**, o con **+ Nuevo descuento…** desde cualquier lista. Cada uno tiene un nombre y un porcentaje sugerido opcional, por ejemplo «Segundo hijo» 15% o «Funcionario». También puedes escribir la rebaja en pesos y el porcentaje se calcula. El descuento guarda el porcentaje con dos decimales; el alumno conserva el monto exacto que escribiste. Ambos se pueden cambiar en cada alumno.
 
 - El nombre lo ven la familia en el Portal y la Dirección en su panel. Usa uno que se pueda mostrar.
 - No hace falta un concepto por cada descuento: «Mensualidad 2027» sirve para todos.
@@ -41,7 +41,7 @@ Para una beca completa, deja el monto en $0 con su descuento. La cuota queda pag
 En **Setup Financiero**, abre su plan; desde la lista del curso, **Cambiar**; desde la ficha, **Editar plan**.
 
 - **Aplicar monto a N pendientes** cambia todas las mensualidades sin pagos.
-- Cada cuota tiene su monto normal, descuento, porcentaje y monto a cobrar. Sirve para rebajar un solo mes.
+- Cada cuota tiene su monto normal, descuento, rebaja en porcentaje y en pesos, y monto a cobrar. Sirve para rebajar un solo mes.
 - Las cuotas pagadas no se editan.
 - Los cambios se guardan con **Guardar plan**. Si quitas cuotas ya guardadas, pide el motivo.
 

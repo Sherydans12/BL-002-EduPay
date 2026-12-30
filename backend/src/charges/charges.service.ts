@@ -30,6 +30,7 @@ import {
   pricingSelect,
   type ChargePricing,
 } from './charge-pricing';
+import { chargeStatus } from './charge-status';
 import { isEnrollmentConcept } from './enrollment-concept';
 import {
   PreviewEnrollmentFeesDto,
@@ -338,15 +339,6 @@ export class ChargesService {
     );
   }
 
-  private resolveStatusFromPaidAmount(
-    amount: number,
-    paidAmount: number,
-  ): ChargeStatus {
-    if (paidAmount >= amount) return ChargeStatus.PAID;
-    if (paidAmount > 0) return ChargeStatus.PARTIALLY_PAID;
-    return ChargeStatus.PENDING;
-  }
-
   private async recalculateCharges(
     tx: Prisma.TransactionClient,
     chargeIds: number[],
@@ -356,7 +348,7 @@ export class ChargesService {
 
     const charges = await tx.charge.findMany({
       where: { id: { in: uniqueChargeIds }, deletedAt: null },
-      select: { id: true, amount: true, status: true },
+      select: { id: true, amount: true, status: true, dueDate: true },
     });
 
     for (const charge of charges) {
@@ -374,11 +366,7 @@ export class ChargesService {
         where: { id: charge.id },
         data: {
           paidAmount,
-          // A cancelled charge never becomes debt again (ADR-0032).
-          status:
-            charge.status === ChargeStatus.CANCELLED
-              ? ChargeStatus.CANCELLED
-              : this.resolveStatusFromPaidAmount(charge.amount, paidAmount),
+          status: chargeStatus(charge, paidAmount),
         },
       });
     }
@@ -524,7 +512,8 @@ export class ChargesService {
               amount: charge.amount,
               ...chargeTerms(charge, isEnrollmentFee, discounts),
               dueDate: new Date(charge.dueDate),
-              status: this.resolveStatusFromPaidAmount(charge.amount, 0),
+              status:
+                charge.amount > 0 ? ChargeStatus.PENDING : ChargeStatus.PAID,
             },
             select: { id: true },
           });

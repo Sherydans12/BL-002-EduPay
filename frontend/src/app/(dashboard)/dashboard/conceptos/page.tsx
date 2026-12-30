@@ -39,6 +39,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { monthlyConcepts } from "@/lib/monthly-plan";
 import { formatCLP, formatNumberCLP, parseCLP } from "@/lib/currency-utils";
 
 const conceptSchema = z.object({
@@ -418,7 +419,10 @@ export default function ConceptosPage() {
         )}
       </div>
 
-      <DiscountCatalog year={year} />
+      <DiscountCatalog
+        year={year}
+        listAmount={monthlyConcepts(concepts, year?.label)[0]?.defaultAmount}
+      />
 
       {/* Modal Crear / Editar Concepto */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>

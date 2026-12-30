@@ -1,5 +1,6 @@
 "use client";
 
+import { conceptWithYear } from "@/lib/charge-state";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ExternalLink, Loader2 } from "lucide-react";
 
@@ -278,7 +279,7 @@ function WithdrawalForm({
             {chosen.map((charge) => (
               <li key={charge.id} className="flex justify-between gap-3 px-3 py-2">
                 <span>
-                  {charge.conceptName} {charge.academicYearLabel} · vence{" "}
+                  {conceptWithYear(charge.conceptName, charge.academicYearLabel)} · vence{" "}
                   {formatCivilDate(charge.dueDate)}
                 </span>
                 <span className="font-semibold tabular-nums">
@@ -380,7 +381,7 @@ function WithdrawalForm({
                     />
                     <span className="min-w-0 flex-1">
                       <span className="block text-white">
-                        {charge.conceptName} {charge.academicYearLabel}
+                        {conceptWithYear(charge.conceptName, charge.academicYearLabel)}
                       </span>
                       <span className="block text-xs text-[var(--color-text-secondary)]">
                         {charge.dueDate < overview.today ? "Venció" : "Vence"} el{" "}
@@ -406,7 +407,7 @@ function WithdrawalForm({
           <p>
             Ya hay pagos de un año que aún no comienza:{" "}
             {overview.futurePayments
-              .map((item) => `${item.conceptName} ${item.academicYearLabel}, ${formatCLP(item.paidAmount)}`)
+              .map((item) => `${conceptWithYear(item.conceptName, item.academicYearLabel)}, ${formatCLP(item.paidAmount)}`)
               .join("; ")}
             . Este registro no los devuelve.
           </p>

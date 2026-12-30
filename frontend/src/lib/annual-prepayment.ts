@@ -5,6 +5,7 @@ import type {
   PrepaymentOffer,
   PrepaymentQuote,
 } from "./api";
+import { formatCLP } from "./currency-utils";
 
 export const PREPAYMENT_NAME = "Año completo por adelantado";
 
@@ -33,33 +34,53 @@ export function editablePlanCharges(charges: Charge[]): Charge[] {
   );
 }
 
-/** Lo elegido para un alumno; `custom` cuando se escribe a mano. */
+/** Descuento en pesos elegido para un alumno; `custom` si se escribe a mano. */
 export interface DiscountChoice {
   custom: boolean;
-  text: string;
+  /** 0 mientras no se completa. */
+  amount: number;
 }
 
-/** `12,5` o `12.5` como número; null si no es un porcentaje admitido. */
-export function parseDiscount(
-  offer: Pick<PrepaymentOffer, "minDiscountPercent" | "maxDiscountPercent">,
-  text: string,
-): number | null {
-  const value = text.trim();
-  if (!/^\d{1,2}([.,]\d{1,2})?$/.test(value)) return null;
-  const percent = Number(value.replace(",", "."));
-  return percent >= offer.minDiscountPercent &&
-    percent <= offer.maxDiscountPercent
-    ? percent
-    : null;
-}
+type OfferTerms = Pick<
+  PrepaymentOffer,
+  | "monthlyAmount"
+  | "installments"
+  | "discountPercent"
+  | "minDiscountPercent"
+  | "maxDiscountPercent"
+>;
 
+export const annualAmount = ({
+  monthlyAmount,
+  installments,
+}: Pick<OfferTerms, "monthlyAmount" | "installments">): number =>
+  monthlyAmount * installments;
+
+export const percentDiscount = (offer: OfferTerms, percent: number): number =>
+  Math.round((annualAmount(offer) * percent) / 100);
+
+/** Porcentaje que resulta de un descuento en pesos, con dos decimales. */
+export const discountPercent = (offer: OfferTerms, amount: number): number =>
+  amount > 0 ? Math.round((amount / annualAmount(offer)) * 10_000) / 100 : 0;
+
+/** El descuento de la promoción, sin ser hermano. */
+export const standardDiscount = (offer: OfferTerms): number =>
+  percentDiscount(offer, offer.discountPercent);
+
+/** Lo mismo que exige el servidor, antes de pedir el total. */
 export function discountError(
-  offer: Pick<PrepaymentOffer, "minDiscountPercent" | "maxDiscountPercent">,
-  text: string,
+  offer: OfferTerms,
+  amount: number,
 ): string | undefined {
-  return parseDiscount(offer, text) === null
-    ? `Escribe un porcentaje entre ${offer.minDiscountPercent} y ${offer.maxDiscountPercent}, con dos decimales como máximo.`
-    : undefined;
+  const { minDiscountPercent: min, maxDiscountPercent: max } = offer;
+  const from = percentDiscount(offer, min);
+  const to = percentDiscount(offer, max);
+  if (amount < from || amount > to)
+    return `El descuento va de ${min}% (${formatCLP(from)}) a ${max}% (${formatCLP(to)}).`;
+  // Las mensualidades son iguales y en pesos enteros.
+  if (amount % offer.installments !== 0)
+    return `El monto debe terminar en 0, para repartirlo en ${offer.installments} mensualidades iguales.`;
+  return undefined;
 }
 
 /** `12.5` como `12,5%`. */

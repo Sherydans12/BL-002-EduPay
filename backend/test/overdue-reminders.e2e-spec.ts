@@ -177,6 +177,27 @@ describe('Overdue reminders during concurrent changes (e2e)', () => {
       );
     });
 
+    it('does not remind again after a partial payment of an overdue charge', async () => {
+      const send = jest.spyOn(mail, 'sendReminder').mockResolvedValue();
+      const overdue = await charge('2026-05-05');
+      await cron.checkOverdueCharges();
+      expect(send).toHaveBeenCalledTimes(1);
+
+      await pay(overdue.id, 400);
+      expect(await read(overdue.id)).toEqual({
+        status: 'OVERDUE',
+        paidAmount: 400,
+      });
+      expect(await cron.checkOverdueCharges()).toEqual({ processed: 0 });
+      expect(send).toHaveBeenCalledTimes(1);
+
+      await pay(overdue.id, 600);
+      expect(await read(overdue.id)).toEqual({
+        status: 'PAID',
+        paidAmount: 1000,
+      });
+    });
+
     it('keeps a charge cancelled during the run as cancelled', async () => {
       await charge('2026-05-05');
       const cancelled = await charge('2026-06-05');

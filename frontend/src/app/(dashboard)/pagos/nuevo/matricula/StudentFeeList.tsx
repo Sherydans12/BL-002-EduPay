@@ -3,7 +3,7 @@ import type { PrepaymentOffer } from "@/lib/api";
 import {
   formatPercent,
   isCoveredFee,
-  parseDiscount,
+  discountError,
   PREPAYMENT_NAME,
   type DiscountChoice,
 } from "@/lib/annual-prepayment";
@@ -153,7 +153,7 @@ export function StudentFeeList({
         const choice = discounts.get(student.id);
         // Sin un descuento válido no hay monto que mostrar.
         const incomplete =
-          offer && choice && parseDiscount(offer, choice.text) === null;
+          offer && choice && Boolean(discountError(offer, choice.amount));
         const amount = prepayment
           ? incomplete
             ? undefined
@@ -207,6 +207,7 @@ export function StudentFeeList({
                         studentName={student.name}
                         offer={offer}
                         choice={choice}
+                        credited={quote?.enrollmentFeeCredited ?? 0}
                         isNew={!row.previousMonthly}
                         disabled={disabled}
                         onChange={(next) => onDiscount(student.id, next)}

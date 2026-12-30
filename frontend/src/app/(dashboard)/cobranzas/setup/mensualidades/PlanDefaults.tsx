@@ -1,4 +1,4 @@
-import { MoneyInput, priceFieldClass } from "@/components/price-fields";
+import { MoneyInput, priceFieldClass } from "@/components/amount-inputs";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import type { PaymentConcept } from "@/lib/api";
 import { monthName } from "@/lib/monthly-plan";

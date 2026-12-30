@@ -6,7 +6,10 @@ import {
   editablePlanCharges,
   formatPercent,
   isCoveredFee,
-  parseDiscount,
+  discountError,
+  discountPercent,
+  percentDiscount,
+  standardDiscount,
   previousMonthly,
   summarizeQuotes,
 } from "./annual-prepayment";
@@ -52,17 +55,30 @@ describe("summarizeQuotes", () => {
 });
 
 describe("sibling discount", () => {
-  const limits = { minDiscountPercent: 1, maxDiscountPercent: 50 };
+  const offer = {
+    monthlyAmount: 240_000,
+    installments: 10,
+    discountPercent: 7,
+    minDiscountPercent: 1,
+    maxDiscountPercent: 50,
+  };
 
-  it("reads whole and decimal percentages, with comma or point", () => {
-    expect(["15", " 10 ", "12,5", "12.35", "50"].map((text) =>
-      parseDiscount(limits, text),
-    )).toEqual([15, 10, 12.5, 12.35, 50]);
+  it("turns a percentage into pesos and back", () => {
+    expect(standardDiscount(offer)).toBe(168_000);
+    for (const percent of [1, 7, 8.2, 12.35, 15, 50])
+      expect(discountPercent(offer, percentDiscount(offer, percent))).toBe(
+        percent,
+      );
+    expect(discountPercent(offer, 350_000)).toBe(14.58);
+    expect(discountPercent(offer, 0)).toBe(0);
   });
 
   it("rejects what the server would not accept", () => {
-    for (const text of ["", "0", "0,5", "51", "100", "-15", "12,345", "15%", "1e1", "x"])
-      expect(parseDiscount(limits, text)).toBeNull();
+    for (const amount of [24_000, 168_000, 350_010, 1_200_000])
+      expect(discountError(offer, amount)).toBeUndefined();
+    for (const amount of [-10, 0, 23_990, 1_200_010])
+      expect(discountError(offer, amount)).toContain("$24.000");
+    expect(discountError(offer, 350_005)).toContain("terminar en 0");
   });
 
   it("recovers the percentage from a recorded promotion", () => {

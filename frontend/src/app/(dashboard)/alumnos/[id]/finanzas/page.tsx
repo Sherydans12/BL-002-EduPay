@@ -48,6 +48,7 @@ import type {
   StudentWithdrawal,
   StudentYearCourse,
 } from "@/lib/api";
+import { chargeState, partialPaymentText } from "@/lib/charge-state";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
 import { formatPaymentDate } from "@/lib/format-payment-date";
 import {
@@ -93,14 +94,6 @@ type Movement =
       boletaFileUrl: string | null;
       paymentData: AccountStatementPayment;
     };
-
-const CHARGE_STATUS_LABELS: Record<ChargeStatus, string> = {
-  PENDING: "Pendiente",
-  PARTIALLY_PAID: "Abonada",
-  PAID: "Pagada",
-  OVERDUE: "Vencida",
-  CANCELLED: "Anulada",
-};
 
 const LOG_STATUS_LABELS: Record<NotificationStatus, string> = {
   PENDING: "Pendiente",
@@ -329,6 +322,9 @@ export default function StudentFinancialStatementPage() {
   const handleOpenReceipt = (payment: AccountStatementPayment) => {
     if (!student) return;
 
+    const paidCharge = statement?.charges.find(
+      ({ id }) => id === payment.chargeId,
+    );
     const receipt: ReceiptData = {
       groupId: payment.paymentGroupId ?? undefined,
       boletaNumber: payment.paymentGroup?.boletaNumber || payment.boletaNumber || undefined,
@@ -346,6 +342,8 @@ export default function StudentFinancialStatementPage() {
           studentName: student.name,
           conceptName: payment.concept?.name ?? "Pago registrado",
           amount: payment.amount,
+          dueDate: paidCharge?.dueDate,
+          chargeAmount: paidCharge?.amount,
           courseName: student.course?.name ?? undefined,
         },
       ],
@@ -828,6 +826,11 @@ export default function StudentFinancialStatementPage() {
                           >
                             {movement.description}
                           </span>
+                          {movement.kind === "charge" && partialPaymentText(movement.chargeData) && (
+                            <span className="mt-0.5 block text-amber-200">
+                              {partialPaymentText(movement.chargeData)}
+                            </span>
+                          )}
                         </td>
 
                         {/* Cargo (Débito) */}
@@ -864,18 +867,10 @@ export default function StudentFinancialStatementPage() {
                         <td className="px-5 py-3.5 text-center">
                           {movement.kind === "charge" ? (
                             <Badge
-                              variant={
-                                movement.status === "PAID"
-                                  ? "success"
-                                  : movement.status === "OVERDUE"
-                                    ? "destructive"
-                                    : movement.status === "PARTIALLY_PAID"
-                                      ? "warning"
-                                      : "secondary"
-                              }
+                              variant={chargeState(movement.chargeData).variant}
                               className="text-[11px]"
                             >
-                              {CHARGE_STATUS_LABELS[movement.status]}
+                              {chargeState(movement.chargeData).label}
                             </Badge>
                           ) : (
                             <Badge variant="secondary" className="text-[11px] font-medium bg-blue-500/10 text-blue-300 border-blue-500/20">
@@ -987,8 +982,7 @@ export default function StudentFinancialStatementPage() {
                 {statement.charges.map((charge, index) => {
                   const isCancelled = charge.status === "CANCELLED";
                   const balance = isCancelled ? 0 : Math.max(charge.amount - charge.paidAmount, 0);
-                  const isPaid = !isCancelled && (charge.status === "PAID" || (charge.amount > 0 && charge.paidAmount >= charge.amount));
-                  const isOverdue = new Date(charge.dueDate) < new Date() && !isPaid && !isCancelled;
+                  const { label, variant, settled: isPaid, overdue: isOverdue } = chargeState(charge);
 
                   return (
                     <div
@@ -1012,18 +1006,10 @@ export default function StudentFinancialStatementPage() {
                           </span>
                         </div>
                         <Badge
-                          variant={
-                            isPaid
-                              ? "success"
-                              : isOverdue
-                                ? "destructive"
-                                : charge.paidAmount > 0
-                                  ? "warning"
-                                  : "secondary"
-                          }
+                          variant={variant}
                           className="text-[10px]"
                         >
-                          {isCancelled ? "Anulada" : charge.amount === 0 ? "Cubierta" : isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
+                          {label}
                         </Badge>
                       </div>
 

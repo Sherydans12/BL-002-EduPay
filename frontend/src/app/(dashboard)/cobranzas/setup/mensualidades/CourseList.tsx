@@ -1,6 +1,6 @@
 import { CheckCircle2 } from "lucide-react";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
-import { priceFieldClass } from "@/components/price-fields";
+import { priceFieldClass } from "@/components/amount-inputs";
 import type { YearPlanSummary } from "@/lib/api";
 
 const progress = ({ withPlan, students }: YearPlanSummary["coverage"]) =>

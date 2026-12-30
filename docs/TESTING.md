@@ -273,6 +273,7 @@ diario de las 08:00 y los recordatorios que se envían desde Comunicaciones.
 | Cuota pagada, o pago aún sin confirmar en la base | Queda `PAID` y no recibe recordatorio de mora |
 | Abono parcial | Sin aviso con el saldo anterior; la ejecución siguiente marca la mora y avisa el saldo nuevo |
 | Cuota anulada | Queda `CANCELLED` y no recibe recordatorio |
+| Abono después del aviso | La cuota sigue `OVERDUE` y no recibe otro aviso automático ([ADR-0037](../backend/docs/decisions/ADR-0037-partial-payments.md)) |
 | Pago durante un envío desde Comunicaciones | Se omite al alumno sin deuda (`skipped`) o se informa el saldo restante |
 
 Credenciales e2e (solo BD de test): `e2e@baselogic.cl` / `e2e-secret`.

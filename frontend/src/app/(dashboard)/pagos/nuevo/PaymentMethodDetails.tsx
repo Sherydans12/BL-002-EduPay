@@ -188,7 +188,8 @@ export function PaymentMethodDetails({
               <input
                 type="text"
                 inputMode="numeric"
-                placeholder="Monto recibido (ej. 100.000)"
+                aria-label="Efectivo entregado, para calcular el vuelto"
+                placeholder="Efectivo entregado (ej. 100.000)"
                 value={cashReceived ? formatNumberCLP(cashReceived) : ""}
                 onChange={(e) => {
                   const val = parseCLP(e.target.value);

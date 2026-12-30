@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { PriceFields, priceFieldClass } from "@/components/price-fields";
+import { priceFieldClass } from "@/components/amount-inputs";
+import { PriceFields } from "@/components/price-fields";
 import { Button } from "@/components/ui/button";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import type { Discount, PaymentConcept } from "@/lib/api";
