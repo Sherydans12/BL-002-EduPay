@@ -157,12 +157,14 @@ export class ChargesController {
   updateStudentFinancialPlan(
     @Param('studentId', ParseIntPipe) studentId: number,
     @Body() dto: UpdateFinancialPlanDto,
+    @Req() req: { user: { id: string; name: string } },
     @Query('academicYearId', new ParseIntPipe({ optional: true }))
     academicYearId?: number,
   ) {
     return this.chargesService.updateStudentFinancialPlan(
       studentId,
       dto,
+      req.user,
       academicYearId,
     );
   }

@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -11,6 +11,10 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Textarea } from "@/components/ui/textarea";
+
+/** Largo mínimo que exige el servidor para un motivo. */
+const MIN_REASON = 5;
 
 export type ConfirmActionModalProps = {
   open: boolean;
@@ -18,7 +22,10 @@ export type ConfirmActionModalProps = {
   title: string;
   description: ReactNode;
   variant: "default" | "destructive";
-  onConfirm: () => void | Promise<void>;
+  onConfirm: (reason: string) => void | Promise<void>;
+  /** Pregunta que se debe responder para confirmar; queda en el registro. */
+  reasonLabel?: string;
+  reasonPlaceholder?: string;
   confirmLabel?: string;
   cancelLabel?: string;
   isLoading?: boolean;
@@ -34,7 +41,21 @@ export function ConfirmActionModal({
   confirmLabel = "Confirmar",
   cancelLabel = "Cancelar",
   isLoading = false,
+  reasonLabel,
+  reasonPlaceholder,
 }: ConfirmActionModalProps) {
+  const reasonId = useId();
+  const [reason, setReason] = useState("");
+  const missingReason =
+    Boolean(reasonLabel) && reason.trim().length < MIN_REASON;
+
+  // Cada apertura empieza con el motivo en blanco.
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open) setReason("");
+  }
+
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent>
@@ -44,6 +65,34 @@ export function ConfirmActionModal({
             {description}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {reasonLabel && (
+          <div className="space-y-1.5">
+            <label
+              htmlFor={reasonId}
+              className="block text-sm font-medium text-white"
+            >
+              {reasonLabel}
+            </label>
+            <Textarea
+              id={reasonId}
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder={reasonPlaceholder}
+              maxLength={500}
+              rows={3}
+              required
+              aria-describedby={`${reasonId}-help`}
+              className="text-white"
+            />
+            <p
+              id={`${reasonId}-help`}
+              className="text-xs text-[var(--color-text-secondary)]"
+            >
+              Obligatorio, al menos {MIN_REASON} letras. Queda guardado con tu
+              nombre y la fecha.
+            </p>
+          </div>
+        )}
         <AlertDialogFooter>
           <AlertDialogCancel
             disabled={isLoading}
@@ -54,8 +103,8 @@ export function ConfirmActionModal({
           <AlertDialogAction
             type="button"
             variant={variant}
-            disabled={isLoading}
-            onClick={() => void onConfirm()}
+            disabled={isLoading || missingReason}
+            onClick={() => void onConfirm(reason.trim())}
             className={
               variant === "destructive"
                 ? "border-0 bg-red-600 text-white hover:bg-red-700"

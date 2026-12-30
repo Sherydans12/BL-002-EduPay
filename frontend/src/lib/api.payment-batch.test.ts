@@ -8,8 +8,8 @@ describe("buildPaymentBatchFormData", () => {
       method: "CASH",
       paymentDate: "2026-06-01",
       allocations: [
-        { studentId: 1, conceptId: 2, amount: 75000 },
-        { studentId: 3, conceptId: 2, amount: 75000 },
+        { studentId: 1, conceptId: 2, chargeId: 11, amount: 75000 },
+        { studentId: 3, conceptId: 2, chargeId: 13, amount: 75000 },
       ],
       boletaNumber: " BOL-001 ",
       notes: " Mensualidad ",
@@ -25,12 +25,14 @@ describe("buildPaymentBatchFormData", () => {
       studentId: number;
       conceptId: number;
       amount: number;
+      chargeId: number;
     }>;
 
     expect(allocations).toHaveLength(2);
     expect(allocations[0]).toEqual({
       studentId: 1,
       conceptId: 2,
+      chargeId: 11,
       amount: 75000,
     });
   });
@@ -40,7 +42,7 @@ describe("buildPaymentBatchFormData", () => {
       totalAmount: 75000,
       method: "DEBIT",
       paymentDate: "2026-06-01",
-      allocations: [{ studentId: 1, conceptId: 1, amount: 75000 }],
+      allocations: [{ studentId: 1, conceptId: 1, chargeId: 11, amount: 75000 }],
       boletaNumber: "   ",
       notes: "",
     });

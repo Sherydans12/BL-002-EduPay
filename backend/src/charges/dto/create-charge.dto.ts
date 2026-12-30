@@ -10,6 +10,8 @@ import {
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
+import { IsReason } from '../../common/decorators/is-reason.decorator';
+
 export class FinancialPlanChargeDto {
   @IsInt()
   @Min(1)
@@ -91,6 +93,11 @@ export class UpdateFinancialPlanDto {
   @ValidateNested({ each: true })
   @Type(() => UpdateFinancialPlanChargeDto)
   charges: UpdateFinancialPlanChargeDto[];
+
+  /** Required when a saved charge leaves the plan (ADR-0036). */
+  @IsOptional()
+  @IsReason('Indica por qué quitas cuotas del plan (al menos 5 caracteres).')
+  removalReason?: string;
 
   @IsOptional()
   @IsArray()

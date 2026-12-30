@@ -81,6 +81,7 @@ import {
   NativeSelectField,
 } from "@/components/ui/dropdown-chevron";
 import { formatPaymentDate } from "@/lib/format-payment-date";
+import { civilDay, periodStart, todayInChile } from "@/lib/chile-date";
 import { isPrepaymentGroup, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import { ConfirmActionModal } from "@/components/ui/confirm-action-modal";
@@ -99,6 +100,7 @@ const METHOD_FILTER_OPTIONS: Array<{ value: PaymentMethod; label: string }> = [
   { value: "DEBIT", label: "Débito" },
   { value: "CREDIT", label: "Crédito" },
   { value: "CHECK", label: "Cheque" },
+  { value: "WEBPAY", label: "Webpay" },
 ];
 
 function toggleExpandedRow(prev: Set<number>, groupId: number): Set<number> {
@@ -106,10 +108,6 @@ function toggleExpandedRow(prev: Set<number>, groupId: number): Set<number> {
   if (next.has(groupId)) next.delete(groupId);
   else next.add(groupId);
   return next;
-}
-
-function toDateInputValue(value: string): string {
-  return value.includes("T") ? value.split("T")[0] : value.slice(0, 10);
 }
 
 
@@ -264,51 +262,17 @@ export default function PagosMasterPage() {
   };
 
   const applyDatePreset = (preset: "today" | "week" | "month" | "year" | "all") => {
-    const now = new Date();
-    const todayStr = now.toISOString().split("T")[0];
-
-    if (preset === "all") {
-      setFilters((f) => ({ ...f, dateFrom: "", dateTo: "" }));
-      setAppliedFilters((f) => ({ ...f, dateFrom: "", dateTo: "" }));
-      setPage(1);
-      return;
-    }
-
-    if (preset === "today") {
-      setFilters((f) => ({ ...f, dateFrom: todayStr, dateTo: todayStr }));
-      setAppliedFilters((f) => ({ ...f, dateFrom: todayStr, dateTo: todayStr }));
-      setPage(1);
-      return;
-    }
-
-    if (preset === "week") {
-      const day = now.getDay();
-      const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-      const monday = new Date(now.setDate(diff));
-      const mondayStr = monday.toISOString().split("T")[0];
-      setFilters((f) => ({ ...f, dateFrom: mondayStr, dateTo: todayStr }));
-      setAppliedFilters((f) => ({ ...f, dateFrom: mondayStr, dateTo: todayStr }));
-      setPage(1);
-      return;
-    }
-
-    if (preset === "month") {
-      const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-      const firstDayStr = firstDay.toISOString().split("T")[0];
-      setFilters((f) => ({ ...f, dateFrom: firstDayStr, dateTo: todayStr }));
-      setAppliedFilters((f) => ({ ...f, dateFrom: firstDayStr, dateTo: todayStr }));
-      setPage(1);
-      return;
-    }
-
-    if (preset === "year") {
-      const firstDayYear = new Date(now.getFullYear(), 0, 1);
-      const firstDayYearStr = firstDayYear.toISOString().split("T")[0];
-      setFilters((f) => ({ ...f, dateFrom: firstDayYearStr, dateTo: todayStr }));
-      setAppliedFilters((f) => ({ ...f, dateFrom: firstDayYearStr, dateTo: todayStr }));
-      setPage(1);
-      return;
-    }
+    const today = todayInChile();
+    const range =
+      preset === "all"
+        ? { dateFrom: "", dateTo: "" }
+        : {
+            dateFrom: preset === "today" ? today : periodStart(preset, today),
+            dateTo: today,
+          };
+    setFilters((f) => ({ ...f, ...range }));
+    setAppliedFilters((f) => ({ ...f, ...range }));
+    setPage(1);
   };
 
   const selectedStudent =
@@ -349,7 +313,7 @@ export default function PagosMasterPage() {
       const blob = await paymentsApi.export(params, historyYearId);
       downloadBlob(
         blob,
-        `pagos_${new Date().toISOString().split("T")[0]}.xlsx`,
+        `pagos_${todayInChile()}.xlsx`,
       );
       toast.success("Descarga completada", { id: toastId });
     } catch {
@@ -359,11 +323,11 @@ export default function PagosMasterPage() {
     }
   };
 
-  const confirmVoidGroup = async () => {
+  const confirmVoidGroup = async (reason: string) => {
     if (!voidingGroup) return;
     setIsVoidingGroup(true);
     try {
-      await paymentsApi.deleteGroup(voidingGroup.id);
+      await paymentsApi.deleteGroup(voidingGroup.id, reason);
       toast.success("Transacción anulada exitosamente");
       setVoidingGroup(null);
       await fetchGroups();
@@ -380,7 +344,7 @@ export default function PagosMasterPage() {
     setResolvingGroup(group);
     setBoletaNumber(getGroupBoletaNumber(group) ?? "");
     setBoletaFile(null);
-    setEditPaymentDate(toDateInputValue(group.paymentDate));
+    setEditPaymentDate(civilDay(group.paymentDate));
     setEditMethod(group.method);
     setEditNotes(group.notes ?? "");
   };
@@ -403,7 +367,7 @@ export default function PagosMasterPage() {
         rut: p.student.rut,
         conceptName:
           p.concept?.name ??
-          (p.chargeId == null ? "Abono Libre / Saldo a Favor" : "Cuota"),
+          (p.chargeId == null ? "Pago sin cuota" : "Cuota"),
         amount: p.amount,
       })),
     };
@@ -429,6 +393,8 @@ export default function PagosMasterPage() {
     setSaveConfirmationOpen(true);
   };
 
+  const fromPortal = resolvingGroup?.source === "PORTAL";
+
   const confirmGroupUpdate = async () => {
     if (!resolvingGroup) return;
 
@@ -436,8 +402,11 @@ export default function PagosMasterPage() {
     const willAttachPendingBoleta =
       resolvingGroup.isBoletaPending && boletaFile != null;
     const fd = new FormData();
-    fd.append("method", editMethod);
-    fd.append("paymentDate", editPaymentDate);
+    // El medio y la fecha de un pago del Portal los confirmó Webpay.
+    if (!fromPortal) {
+      fd.append("method", editMethod);
+      fd.append("paymentDate", editPaymentDate);
+    }
     fd.append("notes", editNotes);
     fd.append(
       "isBoletaPending",
@@ -1258,7 +1227,7 @@ export default function PagosMasterPage() {
                                                 <span>{p.concept?.name ?? "—"}</span>
                                                 {p.chargeId == null ? (
                                                   <span className="text-[10px] bg-emerald-500/20 text-emerald-200 border border-emerald-500/30 px-2 py-0.5 rounded font-medium inline-flex items-center gap-1">
-                                                    <Sparkles className="w-2.5 h-2.5" /> Saldo a Favor / Abono
+                                                    <Sparkles className="w-2.5 h-2.5" /> Pago sin cuota
                                                   </span>
                                                 ) : null}
                                               </div>
@@ -1365,7 +1334,8 @@ export default function PagosMasterPage() {
                   type="date"
                   value={editPaymentDate}
                   onChange={(event) => setEditPaymentDate(event.target.value)}
-                  className={fieldClass}
+                  className={`${fieldClass} disabled:cursor-not-allowed disabled:opacity-60`}
+                  disabled={fromPortal}
                   required
                 />
               </div>
@@ -1380,9 +1350,15 @@ export default function PagosMasterPage() {
                     onChange={(event) =>
                       setEditMethod(event.target.value as PaymentMethod)
                     }
-                    className={fieldClass}
+                    disabled={fromPortal}
+                    className={`${fieldClass} disabled:cursor-not-allowed disabled:opacity-60`}
                   >
-                    {METHOD_FILTER_OPTIONS.map((method) => (
+                    {METHOD_FILTER_OPTIONS.filter(
+                      // Webpay lo registra solo el Portal.
+                      ({ value }) =>
+                        value !== "WEBPAY" ||
+                        resolvingGroup?.method === "WEBPAY",
+                    ).map((method) => (
                       <option key={method.value} value={method.value}>
                         {method.label}
                       </option>
@@ -1391,6 +1367,13 @@ export default function PagosMasterPage() {
                 </NativeSelectField>
               </div>
             </div>
+
+            {fromPortal && (
+              <p className="text-xs text-[var(--color-text-secondary)]">
+                Pago del Portal: Webpay confirmó el medio y la fecha, por eso no
+                se pueden cambiar.
+              </p>
+            )}
 
             <div>
               <label htmlFor="payments-history-n-de-boleta-sii" className="block text-xs font-medium text-[var(--color-text-muted)] mb-1.5 uppercase tracking-wider">
@@ -1500,6 +1483,8 @@ export default function PagosMasterPage() {
         variant="destructive"
         onConfirm={confirmVoidGroup}
         confirmLabel="Sí, anular transacción"
+        reasonLabel="¿Por qué se anula?"
+        reasonPlaceholder="Ej.: se registró dos veces"
         isLoading={isVoidingGroup}
       />
 

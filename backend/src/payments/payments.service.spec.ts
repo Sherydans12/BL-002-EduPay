@@ -61,6 +61,8 @@ describe('PaymentsService', () => {
       update: jest.fn(),
     },
     $transaction: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $executeRaw: jest.fn(),
   };
 
   beforeEach(async () => {
@@ -74,8 +76,11 @@ describe('PaymentsService', () => {
     prisma.paymentConcept.findFirst.mockResolvedValue({ id: 1 });
     prisma.charge.findFirst.mockResolvedValue({
       id: 1,
+      conceptId: 1,
       amount: 75000,
       paidAmount: 0,
+      status: 'PENDING',
+      isEnrollmentFee: false,
     });
 
     const module: TestingModule = await Test.createTestingModule({
@@ -95,8 +100,8 @@ describe('PaymentsService', () => {
       method: PaymentMethod.CASH,
       paymentDate: '2026-06-01',
       allocations: [
-        { studentId: 1, conceptId: 1, amount: 75000 },
-        { studentId: 2, conceptId: 1, amount: 75000 },
+        { studentId: 1, conceptId: 1, chargeId: 1, amount: 75000 },
+        { studentId: 2, conceptId: 1, chargeId: 2, amount: 75000 },
       ],
     };
 
@@ -300,6 +305,7 @@ describe('PaymentsService', () => {
           method: PaymentMethod.CASH,
           paymentDate: '2026-06-01',
           studentId: 1,
+          chargeId: 1,
         },
         '/uploads/comprobante.pdf',
       );
@@ -342,6 +348,7 @@ describe('PaymentsService', () => {
         method: PaymentMethod.TRANSFER,
         paymentDate: '2026-06-01',
         studentId: 1,
+        chargeId: 1,
       });
 
       expect(mailService.sendPaymentConfirmation).not.toHaveBeenCalled();
@@ -364,6 +371,7 @@ describe('PaymentsService', () => {
         method: PaymentMethod.TRANSFER,
         paymentDate: '2026-06-01',
         studentId: 1,
+        chargeId: 1,
         sendEmailNotification: false,
       });
 
@@ -394,6 +402,7 @@ describe('PaymentsService', () => {
           method: PaymentMethod.TRANSFER,
           paymentDate: '2026-06-01',
           studentId: 1,
+          chargeId: 1,
         }),
       ).resolves.toMatchObject({ id: 102 });
       await new Promise<void>((resolve) => setImmediate(resolve));

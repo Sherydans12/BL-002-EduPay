@@ -25,8 +25,10 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useSelectedAcademicYear } from "@/components/academic-year-context";
 import { analyticsApi, downloadBlob, reportsApi } from "@/lib/api";
 import type { FinancialDashboard } from "@/lib/api";
+import { todayInChile } from "@/lib/chile-date";
 import { formatCLP } from "@/lib/currency-utils";
 import { formatPaymentDate } from "@/lib/format-payment-date";
 
@@ -37,7 +39,6 @@ const emptyDashboard: FinancialDashboard = {
   prevMonthRevenue: 0,
   monthOverMonthGrowth: 0,
   currentMonthTransactions: 0,
-  yearToDateRevenue: 0,
   totalOverdueDebt: 0,
   totalExpectedRevenue: 0,
   collectionRate: 100,
@@ -58,6 +59,7 @@ const PAYMENT_METHOD_LABELS: Record<string, string> = {
 };
 
 export default function DashboardPage() {
+  const selectedYear = useSelectedAcademicYear();
   const [dashboard, setDashboard] = useState<FinancialDashboard>(emptyDashboard);
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -91,8 +93,7 @@ export default function DashboardPage() {
     try {
       setDownloading(true);
       const blob = await reportsApi.monthly();
-      const date = new Date().toISOString().split("T")[0];
-      downloadBlob(blob, `Cierre_Financiero_${date}.xlsx`);
+      downloadBlob(blob, `Cierre_Financiero_${todayInChile()}.xlsx`);
     } catch (err: unknown) {
       setError(
         err instanceof Error
@@ -114,15 +115,12 @@ export default function DashboardPage() {
     });
   }, []);
 
-  const collectionRate = dashboard.collectionRate ?? (
-    dashboard.totalExpectedRevenue > 0
-      ? Math.round(
-          ((dashboard.yearToDateRevenue ?? dashboard.currentMonthRevenue) /
-            dashboard.totalExpectedRevenue) *
-            100,
-        )
-      : 100
-  );
+  const collectionRate = dashboard.collectionRate ?? 100;
+  const yearLabel = selectedYear?.label;
+  const collected = dashboard.collectedRevenue ?? 0;
+  const balance = Math.max(dashboard.totalExpectedRevenue - collected, 0);
+  const monthIncome = dashboard.currentMonthIncome ?? 0;
+  const unassigned = dashboard.unassignedPayments;
 
   if (loading) {
     return (
@@ -194,23 +192,25 @@ export default function DashboardPage() {
       )}
 
       {/* Tarjetas Principales de Inteligencia Financiera */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        {/* Recaudación del Mes */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {/* Dinero recibido en el mes */}
         <div className="glass rounded-2xl border border-emerald-500/30 bg-emerald-500/5 p-5 shadow-lg relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-emerald-300">
-              Recaudación del Mes
+              Recibido este mes
             </span>
             <span className="rounded-xl bg-emerald-500/20 p-2 text-emerald-400">
               <TrendingUp className="size-4" />
             </span>
           </div>
-          <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-emerald-400">
+          <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-emerald-400">
             {formatCLP(dashboard.currentMonthRevenue)}
           </p>
           <div className="mt-3 flex items-center justify-between text-xs">
             <span className="text-[var(--color-text-muted)]">
-              {dashboard.currentMonthTransactions ?? 0} pagos en el mes
+              {dashboard.currentMonthTransactions ?? 0}{" "}
+              {dashboard.currentMonthTransactions === 1 ? "pago" : "pagos"}
+              {yearLabel ? ` del año ${yearLabel}` : ""}
             </span>
             {dashboard.monthOverMonthGrowth !== undefined && (
               <span
@@ -225,23 +225,29 @@ export default function DashboardPage() {
               </span>
             )}
           </div>
+          {monthIncome !== dashboard.currentMonthRevenue && (
+            <p className="mt-1.5 text-xs text-[var(--color-text-secondary)]">
+              {formatCLP(monthIncome)} sumando todos los años
+            </p>
+          )}
         </div>
 
-        {/* Recaudación Anual Acumulada */}
+        {/* Cobranza del año escolar */}
         <div className="glass rounded-2xl border border-blue-500/30 bg-blue-500/5 p-5 shadow-lg relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-blue-300">
-              Recaudado en el año calendario
+              {yearLabel ? `Cobrado del año ${yearLabel}` : "Cobrado, todos los años"}
             </span>
             <span className="rounded-xl bg-blue-500/20 p-2 text-blue-400">
               <Receipt className="size-4" />
             </span>
           </div>
-          <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-white">
-            {formatCLP(dashboard.yearToDateRevenue ?? dashboard.currentMonthRevenue)}
+          <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-white">
+            {formatCLP(collected)}
           </p>
           <p className="mt-3 text-xs text-[var(--color-text-muted)]">
-            de {formatCLP(dashboard.totalExpectedRevenue)} proyectado
+            de {formatCLP(dashboard.totalExpectedRevenue)} emitido · faltan{" "}
+            {formatCLP(balance)}
           </p>
         </div>
 
@@ -255,7 +261,7 @@ export default function DashboardPage() {
               <AlertTriangle className="size-4" />
             </span>
           </div>
-          <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-red-400">
+          <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-red-400">
             {formatCLP(dashboard.totalOverdueDebt)}
           </p>
           <div className="mt-3 flex items-center justify-between text-xs text-red-300/80">
@@ -276,7 +282,7 @@ export default function DashboardPage() {
               <ShieldCheck className="size-4" />
             </span>
           </div>
-          <p className="mt-3 font-mono text-3xl font-bold tracking-tight text-purple-300">
+          <p className="mt-3 font-mono text-2xl font-bold tracking-tight text-purple-300">
             {collectionRate}%
           </p>
           <div className="mt-3 flex items-center gap-2">
@@ -300,14 +306,16 @@ export default function DashboardPage() {
           <div className="flex items-center justify-between mb-6">
             <div>
               <h2 className="text-base font-bold text-white">
-                Ingresos Históricos del Año
+                Dinero recibido por mes
               </h2>
               <p className="text-xs text-[var(--color-text-secondary)]">
-                Recaudación efectiva mensual en caja
+                {yearLabel
+                  ? `Pagos de cuotas ${yearLabel}, según el mes en que entraron`
+                  : "Todos los pagos de los últimos 12 meses"}
               </p>
             </div>
             <Badge className="border-blue-500/30 bg-blue-500/15 text-blue-300 text-xs font-mono">
-              Año {new Date().getFullYear()}
+              {yearLabel ? `Año escolar ${yearLabel}` : "Todos los años"}
             </Badge>
           </div>
 
@@ -343,7 +351,7 @@ export default function DashboardPage() {
                   cursor={{ fill: "rgba(255,255,255,0.04)" }}
                   formatter={(value) => [
                     typeof value === "number" ? formatCLP(value) : "—",
-                    "Recaudado en caja",
+                    "Recibido",
                   ]}
                   contentStyle={{
                     background: "var(--color-surface)",
@@ -363,6 +371,17 @@ export default function DashboardPage() {
               </BarChart>
             </ResponsiveContainer>
           </div>
+          {unassigned && unassigned.count > 0 && (
+            <p className="mt-4 text-xs text-[var(--color-text-secondary)]">
+              {unassigned.count === 1
+                ? "Hay 1 pago sin cuota"
+                : `Hay ${unassigned.count} pagos sin cuota`}{" "}
+              por {formatCLP(unassigned.total)}.{" "}
+              {yearLabel
+                ? "No pertenecen a ningún año escolar, por eso no están en este gráfico."
+                : "No pertenecen a ningún año escolar; aquí cuentan en el mes en que entraron."}
+            </p>
+          )}
         </div>
 
         {/* Salud de Matrícula, Mensualidades y Cursos (1 Columna) */}

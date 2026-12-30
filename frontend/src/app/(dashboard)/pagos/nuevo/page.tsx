@@ -27,6 +27,7 @@ import {
 import { usePersonSearch } from "@/lib/use-person-search";
 import type { Student, Guardian, Charge, PaymentConcept } from "@/lib/api";
 import { formatCLP, formatNumberCLP, parseCLP } from "@/lib/currency-utils";
+import { addDays, todayInChile } from "@/lib/chile-date";
 import { toast } from "sonner";
 import {
   Popover,
@@ -81,15 +82,8 @@ function FieldError({ message }: { message?: string }) {
 
 
 
-function getTodayString(): string {
-  return new Date().toISOString().split("T")[0];
-}
-
-function getYesterdayString(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 1);
-  return d.toISOString().split("T")[0];
-}
+const getTodayString = () => todayInChile();
+const getYesterdayString = () => addDays(todayInChile(), -1);
 
 export default function NewPaymentPage() {
   const router = useRouter();
@@ -551,20 +545,6 @@ export default function NewPaymentPage() {
     [getValues, replace],
   );
 
-  // Add a standalone custom credit (abono libre / saldo a favor) for a student
-  const handleAddCustomCredit = useCallback(
-    (studentId: number, conceptId: number, amount: number) => {
-      append({
-        studentId,
-        chargeId: undefined,
-        conceptId,
-        amount,
-      });
-      toast.success(`Abono a cuenta de ${formatCLP(amount)} añadido`);
-    },
-    [append],
-  );
-
   // Sibling suggestions for each student
   const getSiblingSuggestions = useCallback(
     (student: Student) => {
@@ -674,7 +654,7 @@ export default function NewPaymentPage() {
 
           return {
             studentId: a.studentId,
-            chargeId: a.chargeId ? (a.chargeId as number) : undefined,
+            chargeId: a.chargeId,
             conceptId: charge?.conceptId ?? (a.conceptId as number),
             amount: a.amount as number,
           };
@@ -695,12 +675,12 @@ export default function NewPaymentPage() {
         const student = studentById.get(a.studentId);
         const charge = pendingCharges[a.studentId]?.find((c) => c.id === a.chargeId);
         const conceptObj = concepts.find((c) => c.id === (charge?.conceptId ?? a.conceptId));
-        const conceptName = charge?.concept?.name ?? conceptObj?.name ?? "Abono a Cuenta";
+        const conceptName = charge?.concept?.name ?? conceptObj?.name ?? "Cuota";
         return {
           studentName: student?.name ?? `Alumno #${a.studentId}`,
           courseName: student?.course?.name,
           rut: student?.rut,
-          conceptName: a.chargeId ? conceptName : `Abono Libre / Saldo a Favor (${conceptName})`,
+          conceptName,
           amount: a.amount as number,
         };
       });
@@ -1024,12 +1004,10 @@ export default function NewPaymentPage() {
                     key={student.id}
                     student={student}
                     charges={pendingCharges[student.id] ?? []}
-                    concepts={concepts}
                     loadingCharges={loadingCharges[student.id]}
                     allocations={allocations?.filter((a) => a.studentId === student.id) ?? []}
                     onToggleCharge={handleToggleCharge}
                     onAmountChange={handleAmountChange}
-                    onAddCustomCredit={handleAddCustomCredit}
                     onSelectAllCharges={handleSelectAllCharges}
                     onSelectOverdueCharges={handleSelectOverdueCharges}
                     onClearCharges={handleClearCharges}

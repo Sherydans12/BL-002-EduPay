@@ -38,7 +38,7 @@ describe('PaymentsController', () => {
       totalAmount: 75000,
       method: 'CASH',
       paymentDate: '2026-06-01',
-      allocations: [{ studentId: 1, conceptId: 1, amount: 75000 }],
+      allocations: [{ studentId: 1, conceptId: 1, chargeId: 1, amount: 75000 }],
     };
     const file = { filename: 'abc.pdf' } as Express.Multer.File;
     paymentsService.createBatch.mockResolvedValue({ id: 1 });
@@ -56,7 +56,7 @@ describe('PaymentsController', () => {
       totalAmount: 75000,
       method: 'CASH',
       paymentDate: '2026-06-01',
-      allocations: [{ studentId: 1, conceptId: 1, amount: 75000 }],
+      allocations: [{ studentId: 1, conceptId: 1, chargeId: 1, amount: 75000 }],
     };
     paymentsService.createBatch.mockResolvedValue({ id: 2 });
 

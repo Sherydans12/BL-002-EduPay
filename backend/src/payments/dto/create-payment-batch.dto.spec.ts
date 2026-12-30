@@ -19,7 +19,7 @@ describe('CreatePaymentBatchDto (multipart / JSON)', () => {
       method: 'CASH',
       paymentDate: '2026-06-01',
       allocations: JSON.stringify([
-        { studentId: '1', conceptId: '1', amount: '75000' },
+        { studentId: '1', conceptId: '1', chargeId: '1', amount: '75000' },
       ]),
     });
 
@@ -32,8 +32,8 @@ describe('CreatePaymentBatchDto (multipart / JSON)', () => {
       method: 'TRANSFER',
       paymentDate: '2026-06-01',
       allocations: JSON.stringify([
-        { studentId: '1', conceptId: '1', amount: '75000' },
-        { studentId: '2', conceptId: '1', amount: '75000' },
+        { studentId: '1', conceptId: '1', chargeId: '1', amount: '75000' },
+        { studentId: '2', conceptId: '1', chargeId: '1', amount: '75000' },
       ]),
     });
 
@@ -46,7 +46,7 @@ describe('CreatePaymentBatchDto (multipart / JSON)', () => {
       method: 'CASH',
       paymentDate: '2026-06-01',
       allocations: JSON.stringify([
-        { studentId: 1, conceptId: 1, amount: 75000 },
+        { studentId: 1, conceptId: 1, chargeId: 1, amount: 75000 },
       ]),
     });
 
@@ -72,8 +72,8 @@ describe('CreatePaymentBatchDto (multipart / JSON)', () => {
       method: 'DEBIT',
       paymentDate: '2026-06-01',
       allocations: [
-        { studentId: 1, conceptId: 1, amount: 75000 },
-        { studentId: 2, conceptId: 1, amount: 75000 },
+        { studentId: 1, conceptId: 1, chargeId: 1, amount: 75000 },
+        { studentId: 2, conceptId: 1, chargeId: 1, amount: 75000 },
       ],
     });
 

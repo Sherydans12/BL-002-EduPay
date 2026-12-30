@@ -179,7 +179,7 @@ Se revisaron todas las escrituras sobre la tabla `charges` y referencias a `dueD
       pending: number;
     };
     revenueByMonth: Array<{
-      month: string; // YYYY-MM (12 meses del año académico, agrupado en SQL)
+      month: string; // YYYY-MM (año académico y otros meses con pagos, ADR-0036)
       total: number;
       count: number;
     }>;
@@ -489,12 +489,12 @@ Implementada en la rama local `codex/panel-direccion-bl` (base `109ef303`), sin 
 4. **Claims estructuralmente inválidos → 401** (`EXECUTIVE_INVALID_TOKEN`); rol no permitido, tenant sin mapping/inactivo y `x-tenant-id` contradictorio → 403. Un `x-tenant-id` presente pero vacío también es 403.
 5. **Lookup.** El registro estructurado contiene solo `event`, `requestId`, `actorSub` y `resultCount`. Límite adicional de 30 solicitudes/minuto por (tenant, actor), en memoria y sin variable de entorno nueva; máximo 5 resultados.
 6. **Listado de apoderados** restringido a apoderados con al menos una matrícula `ACTIVE` en el año consultado; el detalle y el lookup muestran todos sus hijos no eliminados, con curso y deuda del año cuando se indica.
-7. **`revenueByMonth`** cubre 12 meses desde el mes de inicio del año académico; un pago fuera de esa ventana (p. ej. matrícula previa al inicio) cuenta en `collectedRevenue` pero no en el gráfico. Los totales mensuales usan `"paymentDate"::date` sin desplazar zona horaria (la columna guarda el día civil a las 00:00 UTC).
-8. **Matrícula.** El desglose usa `isEnrollmentFee` (no clasificación por nombre); `enrollmentFeePending = emitido − pagado` incluye lo vencido, mientras que `pending` del desglose es lo pendiente no vencido. La matrícula cubierta por la promoción anual tiene monto 0 y cuenta como pagada ([ADR-0034](ADR-0034-annual-prepayment.md)). Los conteos de proyección excluyen `TOMBSTONE` y exigen `enrollmentStatus = 'ACTIVE'`.
+7. **`revenueByMonth`** (actualizado el 29-12-2026, [ADR-0036](ADR-0036-money-totals-and-payment-rules.md)) cubre los 12 meses desde el inicio del año académico y también los meses anteriores o posteriores en que hubo pagos, de modo que su suma coincide con los pagos del año. Puede traer más de 12 elementos. El día de cada pago sigue la regla de ADR-0036: 00:00 UTC es un día civil y cualquier otra hora vale por su fecha en Chile.
+8. **Matrícula.** El desglose de `dashboard` usa `isEnrollmentFee` o un concepto de matrícula, porque los cargos de 2026 no tienen la marca ([ADR-0036](ADR-0036-money-totals-and-payment-rules.md)); `enrollment-summary` usa solo la marca; `enrollmentFeePending = emitido − pagado` incluye lo vencido, mientras que `pending` del desglose es lo pendiente no vencido. La matrícula cubierta por la promoción anual tiene monto 0 y cuenta como pagada ([ADR-0034](ADR-0034-annual-prepayment.md)). Los conteos de proyección excluyen `TOMBSTONE` y exigen `enrollmentStatus = 'ACTIVE'`.
 9. **Sin `Cache-Control`** salvo en el lookup (`private, no-store`).
 10. El regex del middleware se usó tal como figura en el ADR (sin anclar).
 11. **Estado de `tsc`:** `tsc --noEmit -p tsconfig.json` reporta 5 errores preexistentes en `src/portal/portal.service.spec.ts` (propiedades `enrollment2027`/`historicalEnrollment2027`); no se modificó ese archivo. `tsc -p tsconfig.build.json` y `nest build` pasan.
-12. **Alumnos dados de baja (28-12-2026).** `dashboard` conserva el dinero recibido de matrículas `INACTIVE` de alumnos no eliminados: cuenta en `collectedRevenue`, en los desgloses, en el curso, en los ingresos del mes y en `revenueByMonth`. En `expectedRevenue` suma ese mismo monto. Su saldo impago no entra en emitido, vencido ni pendiente, y el alumno no cuenta en `activeStudents`, `overdueStudentsCount`, `studentsIssued` ni `studentsPaid`. La forma de la respuesta no cambia.
+12. **Alumnos dados de baja (28-12-2026).** `dashboard` conserva el dinero recibido de matrículas `INACTIVE` y, desde ADR-0036, de alumnos eliminados: cuenta en `collectedRevenue`, en los desgloses, en el curso, en los ingresos del mes y en `revenueByMonth`. En `expectedRevenue` suma ese mismo monto. Su saldo impago no entra en emitido, vencido ni pendiente, y el alumno no cuenta en `activeStudents`, `overdueStudentsCount`, `studentsIssued` ni `studentsPaid`. La forma de la respuesta no cambia.
 13. **Mensualidades y descuentos (29-12-2026).** `dashboard` agrega `monthlyPlan` y `discounts`; `enrollment-summary` agrega `monthlyPlan` en `totals` y en cada curso; `financial-summary` agrega `pricing` en cada cargo. Son campos aditivos definidos en [ADR-0035](ADR-0035-monthly-plans-and-discounts.md). Consideran solo alumnos con matrícula `ACTIVE`, por lo que `discounts.billedAmount` puede ser menor que `expectedRevenue`, que incluye lo pagado por los retirados. `financialSetupConfigured` se conserva, pero no indica que las mensualidades estén emitidas: para eso está `monthlyPlan`.
 
 ### Medición para los índices diferidos

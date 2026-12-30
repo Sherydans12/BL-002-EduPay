@@ -285,6 +285,10 @@ model PaymentGroup {
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
   deletedAt         DateTime?
+  /// Who voided the payment and why (ADR-0036).
+  deletionReason    String?           @db.VarChar(500)
+  deletedById       String?
+  deletedByName     String?           @db.VarChar(200)
 
   @@unique([tenantId, buyOrder])
   @@index([tenantId])
@@ -364,6 +368,10 @@ model Charge {
   createdAt  DateTime       @default(now())
   updatedAt  DateTime       @updatedAt
   deletedAt  DateTime?
+  /// Who removed it from the plan and why (ADR-0036).
+  deletionReason String? @db.VarChar(500)
+  deletedById    String?
+  deletedByName  String? @db.VarChar(200)
 
   @@index([tenantId])
   @@index([enrollmentId])

@@ -4,6 +4,8 @@ import {
   ConflictException,
 } from '@nestjs/common';
 import { requireAcademicYear } from '../academic-years/academic-years.service';
+import { BILLED_AMOUNT, revenueCharges } from '../common/billing/billing-sql';
+import { tenantContext } from '../core/tenant/tenant.context';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePaymentConceptDto } from './dto/create-payment-concept.dto';
 import { UpdatePaymentConceptDto } from './dto/update-payment-concept.dto';
@@ -35,35 +37,28 @@ export class PaymentConceptsService {
       academicYearId === undefined
         ? undefined
         : await requireAcademicYear(this.prisma, academicYearId);
-    const concepts = await this.prisma.paymentConcept.findMany({
-      where: { deletedAt: null },
-      include: {
-        charges: {
-          where: {
-            deletedAt: null,
-            status: { not: 'CANCELLED' },
-            ...(year ? { enrollment: { academicYearId: year.id } } : {}),
-          },
-          select: { amount: true, paidAmount: true },
-        },
-      },
-      orderBy: { name: 'asc' },
-    });
+    const tenantId = year?.tenantId ?? tenantContext.getStore()?.tenantId;
+    const [concepts, totals] = await Promise.all([
+      this.prisma.paymentConcept.findMany({
+        where: { deletedAt: null },
+        orderBy: { name: 'asc' },
+      }),
+      this.prisma.$queryRaw<
+        Array<{ conceptId: number; billed: number; collected: number }>
+      >(Prisma.sql`
+        SELECT c."conceptId",
+               SUM(${BILLED_AMOUNT})::float8 AS billed,
+               SUM(c."paidAmount")::float8 AS collected
+        ${revenueCharges(tenantId ?? null, year?.id)}
+        GROUP BY c."conceptId"`),
+    ]);
+    const byConcept = new Map(totals.map((row) => [row.conceptId, row]));
 
-    const dataWithKPIs = concepts.map(({ charges, ...concept }) => {
-      const totalBilled = charges.reduce(
-        (sum, charge) => sum + charge.amount,
-        0,
-      );
-      const totalCollected = charges.reduce(
-        (sum, charge) => sum + charge.paidAmount,
-        0,
-      );
-
-      return { ...concept, totalBilled, totalCollected };
-    });
-
-    return dataWithKPIs;
+    return concepts.map((concept) => ({
+      ...concept,
+      totalBilled: byConcept.get(concept.id)?.billed ?? 0,
+      totalCollected: byConcept.get(concept.id)?.collected ?? 0,
+    }));
   }
 
   async findOne(id: number) {

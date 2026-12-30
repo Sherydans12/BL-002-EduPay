@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { Student, Charge, PaymentConcept } from "@/lib/api";
+import { useMemo } from "react";
+import Link from "next/link";
+import type { Student, Charge } from "@/lib/api";
 import { formatCLP, formatNumberCLP, parseCLP } from "@/lib/currency-utils";
 import { Badge } from "@/components/ui/badge";
-import { NativeSelectField } from "@/components/ui/dropdown-chevron";
+import { civilDay, todayInChile } from "@/lib/chile-date";
 import {
   CheckCircle2,
   Calendar,
@@ -15,13 +16,11 @@ import {
   Zap,
   Clock,
   Sparkles,
-  Wallet,
 } from "lucide-react";
 
 interface StudentChargesCardProps {
   student: Student;
   charges: Charge[];
-  concepts?: PaymentConcept[];
   loadingCharges?: boolean;
   allocations: Array<{
     studentId: number;
@@ -31,7 +30,6 @@ interface StudentChargesCardProps {
   }>;
   onToggleCharge: (charge: Charge, checked: boolean) => void;
   onAmountChange: (chargeId: number, amount: number | undefined) => void;
-  onAddCustomCredit?: (studentId: number, conceptId: number, amount: number) => void;
   onRemoveAllocation?: (index: number) => void;
   onSelectAllCharges: (studentId: number) => void;
   onSelectOverdueCharges: (studentId: number) => void;
@@ -53,21 +51,16 @@ function formatChargeDate(date: string): string {
 }
 
 function isChargeOverdue(dueDate: string): boolean {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const due = new Date(dueDate);
-  return due < today;
+  return civilDay(dueDate) < todayInChile();
 }
 
 export function StudentChargesCard({
   student,
   charges,
-  concepts = [],
   loadingCharges = false,
   allocations,
   onToggleCharge,
   onAmountChange,
-  onAddCustomCredit,
   onSelectAllCharges,
   onSelectOverdueCharges,
   onClearCharges,
@@ -75,12 +68,6 @@ export function StudentChargesCard({
   siblingSuggestions = [],
   onAddSibling,
 }: StudentChargesCardProps) {
-  const [showCustomCreditForm, setShowCustomCreditForm] = useState(false);
-  const [customConceptId, setCustomConceptId] = useState<number | undefined>(
-    concepts[0]?.id
-  );
-  const [customAmount, setCustomAmount] = useState<number | undefined>(undefined);
-
   // Map of chargeId -> allocated amount
   const allocationMap = useMemo(() => {
     const map = new Map<number, number>();
@@ -92,12 +79,7 @@ export function StudentChargesCard({
     return map;
   }, [allocations]);
 
-  // Standalone custom credits (allocations with chargeId === undefined)
-  const customCreditAllocations = useMemo(() => {
-    return allocations.filter((a) => a.chargeId == null);
-  }, [allocations]);
-
-  const activeChargesCount = allocationMap.size + customCreditAllocations.length;
+  const activeChargesCount = allocationMap.size;
 
   const totalSelectedAmount = useMemo(() => {
     return allocations.reduce((acc, a) => acc + (Number(a.amount) || 0), 0);
@@ -110,7 +92,6 @@ export function StudentChargesCard({
   // Total overpayment / saldo a favor generated in this transaction
   const extraCreditGenerated = useMemo(() => {
     let extra = 0;
-    // Overpayment on charges
     charges.forEach((c) => {
       const balance = Math.max(c.amount - c.paidAmount, 0);
       const allocated = allocationMap.get(c.id);
@@ -118,28 +99,14 @@ export function StudentChargesCard({
         extra += (allocated - balance);
       }
     });
-    // Standalone custom credits
-    customCreditAllocations.forEach((a) => {
-      extra += (Number(a.amount) || 0);
-    });
     return extra;
-  }, [charges, allocationMap, customCreditAllocations]);
+  }, [charges, allocationMap]);
 
   const overdueCharges = useMemo(() => {
     return charges.filter(
       (c) => isChargeOverdue(c.dueDate) && c.amount - c.paidAmount > 0
     );
   }, [charges]);
-
-  const handleAddCredit = () => {
-    if (!customAmount || customAmount <= 0) return;
-    const resolvedConceptId = customConceptId || concepts[0]?.id || 1;
-    if (onAddCustomCredit) {
-      onAddCustomCredit(student.id, resolvedConceptId, customAmount);
-    }
-    setCustomAmount(undefined);
-    setShowCustomCreditForm(false);
-  };
 
   return (
     <div className="glass rounded-2xl p-5 sm:p-6 space-y-5 border border-[var(--color-border)] shadow-lg transition-all animate-fade-in">
@@ -241,14 +208,13 @@ export function StudentChargesCard({
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={() => setShowCustomCreditForm((prev) => !prev)}
+          <Link
+            href={`/cobranzas/setup?alumno=${student.id}`}
             className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-blue-300 bg-blue-500/10 hover:bg-blue-500/20 border border-blue-500/25 transition-all flex items-center gap-1"
           >
-            <Wallet className="w-3.5 h-3.5" />
-            <span>+ Abono Libre / Saldo a Favor</span>
-          </button>
+            <Plus className="w-3.5 h-3.5" />
+            <span>Crear una cuota</span>
+          </Link>
         </div>
 
         <div className="text-right flex items-center gap-3">
@@ -271,92 +237,18 @@ export function StudentChargesCard({
         </div>
       </div>
 
-      {/* Formulario desplegable para Añadir Abono Libre / Anticipo */}
-      {showCustomCreditForm && (
-        <div className="p-4 rounded-xl bg-blue-950/20 border border-blue-500/30 space-y-3 animate-fade-in">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-white flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-blue-400" />
-              Registrar Abono Libre o Saldo a Favor Anticipado
-            </span>
-            <button
-              type="button"
-              onClick={() => setShowCustomCreditForm(false)}
-              className="text-xs text-[var(--color-text-muted)] hover:text-white"
-            >
-              Cancelar
-            </button>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--color-text-muted)] uppercase tracking-wider mb-1">
-                Concepto de Abono
-              </label>
-              <NativeSelectField>
-                <select
-                  value={customConceptId ?? ""}
-                  onChange={(e) => setCustomConceptId(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-white text-xs focus:border-blue-400 outline-none"
-                >
-                  {concepts.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </NativeSelectField>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-medium text-[var(--color-text-muted)] uppercase tracking-wider mb-1">
-                Monto del Abono ($)
-              </label>
-              <div className="relative">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-[var(--color-text-muted)]">
-                  $
-                </span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  placeholder="Ej. 25.000"
-                  value={customAmount ? formatNumberCLP(customAmount) : ""}
-                  onChange={(e) => {
-                    const parsed = parseCLP(e.target.value);
-                    setCustomAmount(parsed > 0 ? parsed : undefined);
-                  }}
-                  className="w-full pl-7 pr-3 py-2 text-sm font-mono rounded-lg bg-[var(--color-bg)] border border-[var(--color-border)] text-white focus:border-blue-400 outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              onClick={handleAddCredit}
-              disabled={!customAmount || customAmount <= 0}
-              className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold shadow transition-all disabled:opacity-40 flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Añadir Abono a la Cuenta
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Lista de Cuotas Pendientes */}
       {loadingCharges ? (
         <div className="py-8 text-center text-sm text-[var(--color-text-muted)] flex items-center justify-center gap-2">
           <div className="w-4 h-4 border-2 border-[var(--color-primary)] border-t-transparent rounded-full animate-spin" />
           <span>Cargando cuotas del alumno...</span>
         </div>
-      ) : charges.length === 0 && customCreditAllocations.length === 0 ? (
+      ) : charges.length === 0 ? (
         <div className="py-6 text-center text-sm text-emerald-300/80 bg-emerald-500/5 rounded-xl border border-emerald-500/20 flex flex-col items-center gap-1">
           <CheckCircle2 className="w-6 h-6 text-emerald-400" />
           <span className="font-semibold">¡Sin cuotas pendientes!</span>
           <span className="text-xs text-[var(--color-text-muted)]">
-            Puedes registrar un abono libre o saldo a favor si el apoderado desea transferir dinero anticipadamente.
+            Si el apoderado adelanta dinero, crea primero la cuota que está pagando y luego registra el pago aquí.
           </span>
         </div>
       ) : (
@@ -484,52 +376,6 @@ export function StudentChargesCard({
                       )}
                     </div>
                   )}
-                </div>
-              </div>
-            );
-          })}
-
-          {/* Abonos Libres / Anticipos Adicionales */}
-          {customCreditAllocations.map((credit, idx) => {
-            const conceptObj = concepts.find((c) => c.id === credit.conceptId);
-            return (
-              <div
-                key={`custom-credit-${idx}`}
-                className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-950/20 flex items-center justify-between gap-3 animate-fade-in"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300 shrink-0">
-                    <Sparkles className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-white truncate">
-                        {conceptObj?.name ?? "Abono Libre a Cuenta"}
-                      </span>
-                      <Badge className="bg-emerald-500/20 text-emerald-200 border-emerald-500/30 text-[10px]">
-                        Saldo a Favor
-                      </Badge>
-                    </div>
-                    <span className="text-xs text-emerald-100/70">
-                      Dinero extra para futuras cuotas del alumno
-                    </span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <span className="text-sm font-mono font-bold text-emerald-300">
-                    +{formatCLP(Number(credit.amount) || 0)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onClearCharges) onClearCharges(student.id);
-                    }}
-                    className="p-1.5 rounded-lg text-red-400 hover:bg-red-500/10 transition-colors"
-                    title="Quitar este abono libre"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
                 </div>
               </div>
             );

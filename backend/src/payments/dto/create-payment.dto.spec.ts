@@ -9,6 +9,7 @@ describe('CreatePaymentDto', () => {
     method: PaymentMethod.TRANSFER,
     paymentDate: '2026-07-23',
     studentId: 1,
+    chargeId: 1,
   };
 
   it('usa envío por defecto cuando el flag se omite', async () => {

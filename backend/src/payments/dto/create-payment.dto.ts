@@ -9,6 +9,7 @@ import {
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { PaymentMethod } from '@prisma/client';
+import { CHARGE_REQUIRED } from './payment-allocation.dto';
 import { TextBoolean } from '../../common/decorators/text-boolean.decorator';
 
 export class CreatePaymentDto {
@@ -48,6 +49,10 @@ export class CreatePaymentDto {
   })
   @IsInt()
   studentId: number;
+
+  @ApiProperty({ description: 'ID de la cuota que se paga', example: 12 })
+  @IsInt({ message: CHARGE_REQUIRED })
+  chargeId: number;
 
   @ApiPropertyOptional({
     description:

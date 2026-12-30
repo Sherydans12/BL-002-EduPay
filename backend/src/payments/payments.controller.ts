@@ -36,6 +36,7 @@ import { CreatePaymentBatchDto } from './dto/create-payment-batch.dto';
 import { FilterPaymentsDto } from './dto/filter-payments.dto';
 import { MarkChargePaidDto } from './dto/mark-charge-paid.dto';
 import { UpdatePaymentGroupDto } from './dto/update-payment-group.dto';
+import { VoidPaymentDto } from './dto/void-payment.dto';
 import { AttachBoletaDto } from './dto/attach-boleta.dto';
 import { multerConfig } from './multer.config';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -457,9 +458,10 @@ export class PaymentsController {
   @ApiResponse({ status: 404, description: 'Transacción no encontrada' })
   removeGroup(
     @Param('id', ParseIntPipe) id: number,
+    @Body() dto: VoidPaymentDto,
     @Req() req: { user: { id: string; name: string } },
   ) {
-    return this.paymentsService.removeGroup(id, req.user);
+    return this.paymentsService.removeGroup(id, req.user, dto.reason);
   }
 
   @Get()

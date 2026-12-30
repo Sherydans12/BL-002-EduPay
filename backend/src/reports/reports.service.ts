@@ -1,6 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import * as exceljs from 'exceljs';
 import { compareCourseNames } from '../common/courses/course-order';
+import { fillMonths, incomeByMonth } from '../common/billing/billing-sql';
+import {
+  addMonths,
+  paymentDay,
+  paymentDayRange,
+} from '../common/billing/payment-day';
+import { todayInChile } from '../common/today-in-chile';
+import { tenantContext } from '../core/tenant/tenant.context';
 import { PrismaService } from '../prisma/prisma.service';
 import { PaymentsService } from '../payments/payments.service';
 import { FilterPaymentsDto } from '../payments/dto/filter-payments.dto';
@@ -20,6 +28,7 @@ import { Prisma } from '@prisma/client';
 import {
   paymentAcademicYearWhere,
   requireAcademicYear,
+  institutionalDate,
 } from '../academic-years/academic-years.service';
 import { classifyChargeSlot } from '../common/concepts/concept-classifier.helper';
 
@@ -45,15 +54,7 @@ export class ReportsService {
       paymentGroup: { is: { deletedAt: null } },
     };
 
-    if (startDate || endDate) {
-      where.paymentDate = {};
-      if (startDate) where.paymentDate.gte = new Date(startDate);
-      if (endDate) {
-        const end = new Date(endDate);
-        end.setHours(23, 59, 59, 999);
-        where.paymentDate.lte = end;
-      }
-    }
+    Object.assign(where, paymentDayRange(startDate, endDate));
 
     if (year) {
       Object.assign(
@@ -61,12 +62,7 @@ export class ReportsService {
         paymentAcademicYearWhere(year, courseId ? Number(courseId) : undefined),
       );
     } else if (courseId) {
-      where.student = {
-        deletedAt: null,
-        courseId: Number(courseId),
-      };
-    } else {
-      where.student = { deletedAt: null };
+      where.student = { courseId: Number(courseId) };
     }
 
     const aggregations = await this.prisma.payment.aggregate({
@@ -101,42 +97,18 @@ export class ReportsService {
       academicYearId === undefined
         ? undefined
         : await requireAcademicYear(this.prisma, academicYearId);
-    const now = new Date();
-    const startDate = new Date(
-      now.getFullYear(),
-      now.getMonth() - (months - 1),
-      1,
+    const tenantId = year?.tenantId ?? tenantContext.getStore()?.tenantId;
+    const month = todayInChile().slice(0, 7);
+    const income = await incomeByMonth(this.prisma, tenantId ?? null, year?.id);
+    return fillMonths(income, addMonths(month, 1 - months), month).map(
+      (item) => ({
+        month: new Date(`${item.month}-01T00:00:00.000Z`).toLocaleDateString(
+          'es-CL',
+          { month: 'short', year: '2-digit', timeZone: 'UTC' },
+        ),
+        total: item.total,
+      }),
     );
-
-    const payments = await this.prisma.payment.findMany({
-      where: {
-        deletedAt: null,
-        paymentGroup: { is: { deletedAt: null } },
-        paymentDate: { gte: startDate },
-        ...(year
-          ? paymentAcademicYearWhere(year)
-          : { student: { deletedAt: null } }),
-      },
-      select: { paymentDate: true, amount: true },
-    });
-
-    const grouped = new Map<string, number>();
-    for (const p of payments) {
-      const key = `${p.paymentDate.getUTCFullYear()}-${String(p.paymentDate.getUTCMonth() + 1).padStart(2, '0')}`;
-      grouped.set(key, (grouped.get(key) ?? 0) + p.amount);
-    }
-
-    const result: { month: string; total: number }[] = [];
-    for (let i = months - 1; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const label = d.toLocaleDateString('es-CL', {
-        month: 'short',
-        year: '2-digit',
-      });
-      result.push({ month: label, total: grouped.get(key) ?? 0 });
-    }
-    return result;
   }
 
   async getSchoolFeeMatrix(
@@ -147,7 +119,7 @@ export class ReportsService {
     academicYearId?: number,
     studentId?: number,
   ): Promise<SchoolFeeMatrixExportData> {
-    const now = new Date();
+    const today = institutionalDate();
     const period =
       academicYearId === undefined
         ? undefined
@@ -300,9 +272,7 @@ export class ReportsService {
           studentPaid += charge.paidAmount;
           const pending = Math.max(charge.amount - charge.paidAmount, 0);
 
-          const overdue =
-            pending > 0 &&
-            (charge.dueDate <= now || charge.status === 'OVERDUE');
+          const overdue = pending > 0 && charge.dueDate < today;
           if (overdue) studentOverdue += pending;
           let status: FeeQuotaStatus = 'NONE';
           if (charge.paidAmount >= charge.amount || charge.status === 'PAID') {
@@ -496,57 +466,64 @@ export class ReportsService {
         ? undefined
         : await requireAcademicYear(this.prisma, academicYearId);
     const workbook = new exceljs.Workbook();
-    const now = new Date();
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const nextMonthStart = new Date(now.getFullYear(), now.getMonth() + 1, 1);
-    const paymentDateFilter: Prisma.DateTimeFilter =
+    const month = todayInChile().slice(0, 7);
+    const lastDay = new Date(`${addMonths(month, 1)}-01T00:00:00.000Z`);
+    lastDay.setUTCDate(0);
+    const received =
       startDate || endDate
-        ? {
-            ...(startDate
-              ? { gte: new Date(`${startDate}T00:00:00.000Z`) }
-              : {}),
-            ...(endDate ? { lte: new Date(`${endDate}T23:59:59.999Z`) } : {}),
-          }
-        : {
-            gte: monthStart,
-            lt: nextMonthStart,
-          };
+        ? paymentDayRange(startDate, endDate)
+        : paymentDayRange(`${month}-01`, lastDay.toISOString());
 
     const incomeSheet = workbook.addWorksheet('Ingresos');
     incomeSheet.columns = [
       { header: 'Fecha', key: 'fecha', width: 14 },
       { header: 'N° Boleta', key: 'boleta', width: 18 },
       { header: 'Alumno', key: 'alumno', width: 32 },
+      { header: 'Año escolar', key: 'anio', width: 14 },
+      { header: 'Concepto', key: 'concepto', width: 28 },
       { header: 'Monto', key: 'monto', width: 16 },
       { header: 'Método', key: 'metodo', width: 16 },
     ];
 
+    // The month closes with everything received, whatever its school year.
     const payments = await this.prisma.payment.findMany({
       where: {
         deletedAt: null,
         paymentGroup: { is: { deletedAt: null } },
-        paymentDate: paymentDateFilter,
-        ...(year
-          ? paymentAcademicYearWhere(year)
-          : { student: { deletedAt: null } }),
+        ...received,
       },
       include: {
         student: true,
         paymentGroup: true,
+        concept: { select: { name: true } },
+        charge: {
+          select: {
+            enrollment: {
+              select: { academicYear: { select: { label: true } } },
+            },
+          },
+        },
       },
       orderBy: { paymentDate: 'asc' },
     });
 
     payments.forEach((payment) => {
       incomeSheet.addRow({
-        fecha: payment.paymentDate,
+        fecha: new Date(`${paymentDay(payment.paymentDate)}T00:00:00.000Z`),
         boleta:
           payment.paymentGroup?.boletaNumber ?? payment.boletaNumber ?? '',
         alumno: payment.student.name,
+        anio: payment.charge?.enrollment.academicYear.label ?? 'Sin cuota',
+        concepto: payment.concept?.name ?? '',
         monto: payment.amount,
         metodo: payment.paymentGroup?.method ?? payment.method,
       });
     });
+
+    incomeSheet.addRow({
+      alumno: 'Total recibido',
+      monto: payments.reduce((sum, { amount }) => sum + amount, 0),
+    }).font = { bold: true };
 
     const overdueSheet = workbook.addWorksheet('Morosidad Actual');
     overdueSheet.columns = [
@@ -561,13 +538,13 @@ export class ReportsService {
     const overdueCharges = await this.prisma.charge.findMany({
       where: {
         deletedAt: null,
-        status: 'OVERDUE',
-        ...(year
-          ? {
-              tenantId: year.tenantId,
-              enrollment: { tenantId: year.tenantId, academicYearId: year.id },
-            }
-          : {}),
+        status: { notIn: ['CANCELLED', 'PAID'] },
+        dueDate: { lt: institutionalDate() },
+        ...(year ? { tenantId: year.tenantId } : {}),
+        enrollment: {
+          status: 'ACTIVE',
+          ...(year ? { tenantId: year.tenantId, academicYearId: year.id } : {}),
+        },
         student: {
           deletedAt: null,
           guardian: { deletedAt: null },
