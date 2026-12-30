@@ -37,7 +37,7 @@ Con la promoción activa y `manage:payments`, aparece **Qué paga la familia**. 
 3. Marca la confirmación. La promoción no aplica a funcionarios ni becados, y el sistema no sabe quiénes son: la **mensualidad del año anterior** es solo una pista.
 4. Elige medio, fecha y boleta. Un pago con varios hermanos lleva una boleta por el total.
 
-Sin descuento de hermanos son $2.232.000 por alumno. Si ya pagó la matrícula, sus $240.000 se restan y conserva su pago y su boleta anteriores. Quedan pagadas las diez mensualidades, de marzo a diciembre, y la matrícula aparece **cubierta por la promoción**. La ficha financiera muestra quién la aplicó, cuándo y con qué montos.
+Sin descuento de hermanos son $2.232.000 por alumno. Si ya pagó la matrícula, sus $240.000 se restan y conserva su pago y su boleta anteriores. Si ya tenía mensualidades pendientes, el pago las reemplaza y la pantalla indica cuántas y qué descuento tenían. Quedan pagadas las diez mensualidades, de marzo a diciembre, y la matrícula aparece **cubierta por la promoción**. La ficha financiera muestra quién la aplicó, cuándo y con qué montos.
 
 ### Descuento de hermanos
 
@@ -51,10 +51,11 @@ Si los hermanos pagan en días distintos, el descuento también se puede aplicar
 |---|---|
 | El descuento de hermanos exige otro hijo | El apoderado tiene un solo hijo activo ese año. Revisa si el hermano está asociado a otro apoderado. |
 | Tiene un abono en la matrícula | Completa o anula ese abono primero. |
-| Ya tiene cuotas del año | Revisa su plan en **Setup Financiero**. |
+| Ya pagó cuotas del año | La promoción exige el año completo sin pagos. Cobra las cuotas que faltan. |
+| Tiene cuotas de otro concepto | Revisa su plan en **Setup Financiero**. |
 | El total cambió | Alguien cobró mientras tanto. Revisa el detalle nuevo y confirma otra vez. |
 
-Para deshacerla, anula su pago en **Historial Pagos**. Se anula para todos los alumnos de ese pago: salen las mensualidades y la matrícula vuelve a estar por pagar. Si se había descontado una matrícula ya pagada, esa matrícula sigue pagada.
+Para deshacerla, anula su pago en **Historial Pagos**. Se anula para todos los alumnos de ese pago: salen las mensualidades pagadas, vuelven las que tenía antes y la matrícula queda por pagar. Si se había descontado una matrícula ya pagada, esa matrícula sigue pagada.
 
 Si el alumno se retira, el pago se conserva. Una devolución se acuerda y registra fuera del sistema.
 

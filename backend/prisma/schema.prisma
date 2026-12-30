@@ -125,6 +125,7 @@ model Tenant {
   sentCommunications SentCommunication[]
   studentWithdrawals StudentWithdrawal[]
   annualPrepayments  AnnualPrepayment[]
+  discounts          Discount[]
   emailConfig        TenantEmailConfig?
   canonicalMapping   TenantCanonicalMapping?
   academicFinancialProjections AcademicFinancialProjection[]
@@ -343,7 +344,13 @@ model Charge {
   /// date does not define the year: a 2027 enrollment fee may fall in 2026.
   enrollmentId Int
   enrollment   Enrollment   @relation(fields: [enrollmentId], references: [id])
+  /// What the family owes. It is already the discounted amount.
   amount     Int
+  /// Normal amount before the discount (ADR-0035); null when unknown.
+  listAmount Int?
+  /// Why `amount` is lower than `listAmount`.
+  discountId Int?
+  discount   Discount?      @relation(fields: [discountId], references: [id])
   paidAmount Int            @default(0)
   isEnrollmentFee Boolean   @default(false)
   /// Set on the monthly charges the annual prepayment created and on the
@@ -361,7 +368,26 @@ model Charge {
   @@index([tenantId])
   @@index([enrollmentId])
   @@index([prepaymentId])
+  @@index([discountId])
   @@map("charges")
+}
+
+/// Reason a student pays less than the normal amount, e.g. "Segundo hijo"
+/// (ADR-0035). The school edits this list; each charge keeps its own amounts.
+model Discount {
+  id        Int      @id @default(autoincrement())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  name      String   @db.VarChar(80)
+  /// Percentage the screens propose; null when it is set for each student.
+  percent   Decimal? @db.Decimal(5, 2)
+  isActive  Boolean  @default(true)
+  charges   Charge[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tenantId, name])
+  @@map("discounts")
 }
 
 /// Append-only record of a student's withdrawal in Pagos (ADR-0032): who

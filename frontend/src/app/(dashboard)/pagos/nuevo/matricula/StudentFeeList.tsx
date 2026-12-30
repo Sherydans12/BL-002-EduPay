@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { PrepaymentOffer } from "@/lib/api";
 import {
+  formatPercent,
   isCoveredFee,
   parseDiscount,
   PREPAYMENT_NAME,
@@ -98,6 +99,18 @@ function PrepaymentStatus({ row, yearLabel }: { row: FamilyRow; yearLabel: strin
           ? `Matrícula ${yearLabel} ya pagada: se descuenta del total.`
           : `Matrícula ${yearLabel} sin costo.`}
       </p>
+      {prepayment.replacedInstallments > 0 && (
+        <p className="text-sm text-amber-200">
+          Reemplaza {prepayment.replacedInstallments}{" "}
+          {prepayment.replacedInstallments === 1
+            ? "mensualidad pendiente"
+            : "mensualidades pendientes"}{" "}
+          de su plan
+          {prepayment.replacedDiscount &&
+            `, que tenían ${prepayment.replacedDiscount.name} ${formatPercent(prepayment.replacedDiscount.percent)}`}
+          . Si anulas el pago, vuelven.
+        </p>
+      )}
       {previousMonthly && (
         <p className="text-sm text-[var(--color-text-secondary)]">
           Su mensualidad {previousMonthly.label} fue de{" "}

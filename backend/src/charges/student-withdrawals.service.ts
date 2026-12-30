@@ -209,7 +209,13 @@ export class StudentWithdrawalsService {
                 // A partial payment is real income: the charge is settled at
                 // what was paid instead of leaving the totals.
                 ...(charge.paidAmount > 0
-                  ? { amount: charge.paidAmount, status: ChargeStatus.PAID }
+                  ? {
+                      amount: charge.paidAmount,
+                      status: ChargeStatus.PAID,
+                      // The rest was cancelled, not discounted (ADR-0035).
+                      listAmount: null,
+                      discountId: null,
+                    }
                   : { status: ChargeStatus.CANCELLED }),
               },
             });

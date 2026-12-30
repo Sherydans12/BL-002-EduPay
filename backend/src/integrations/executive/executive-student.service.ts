@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { chargePricing } from '../../charges/charge-pricing';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   decodeCursor,
@@ -136,6 +137,13 @@ export class ExecutiveStudentService {
             | 'OVERDUE'
             | 'CANCELLED';
           is_overdue: boolean;
+          list_amount: number | null;
+          discount_id: number | null;
+          discount_name: string | null;
+          prepaid_monthly: number | null;
+          prepaid_installments: number | null;
+          prepaid_discount: number | null;
+          prepaid_fee: number | null;
         }[]
       >(Prisma.sql`
         SELECT c.id,
@@ -145,9 +153,18 @@ export class ExecutiveStudentService {
                c.amount,
                c."paidAmount" AS paid_amount,
                c.status::text AS status,
-               ${overdue} AS is_overdue
+               ${overdue} AS is_overdue,
+               c."listAmount" AS list_amount,
+               c."discountId" AS discount_id,
+               d.name AS discount_name,
+               ap."monthlyAmount" AS prepaid_monthly,
+               ap.installments AS prepaid_installments,
+               ap."discountAmount" AS prepaid_discount,
+               ap."enrollmentFeeAmount" AS prepaid_fee
         FROM charges c
         JOIN payment_concepts pc ON pc.id = c."conceptId"
+        LEFT JOIN discounts d ON d.id = c."discountId" AND d."tenantId" = c."tenantId"
+        LEFT JOIN annual_prepayments ap ON ap.id = c."prepaymentId" AND ap."tenantId" = c."tenantId"
         WHERE c."tenantId" = ${tenantId}
           AND c."enrollmentId" = ${enrollmentId}
           AND c."deletedAt" IS NULL
@@ -227,6 +244,26 @@ export class ExecutiveStudentService {
           pendingAmount: Math.max(charge.amount - charge.paid_amount, 0),
           status: charge.status,
           isOverdueCanonical: charge.is_overdue,
+          // Monto normal y descuento; null si paga lo normal (ADR-0035).
+          pricing: chargePricing({
+            amount: charge.amount,
+            listAmount: charge.list_amount,
+            isEnrollmentFee: charge.is_fee,
+            discountId: charge.discount_id,
+            discount:
+              charge.discount_name === null
+                ? null
+                : { name: charge.discount_name },
+            prepayment:
+              charge.prepaid_monthly === null
+                ? null
+                : {
+                    monthlyAmount: charge.prepaid_monthly,
+                    installments: charge.prepaid_installments!,
+                    discountAmount: charge.prepaid_discount!,
+                    enrollmentFeeAmount: charge.prepaid_fee!,
+                  },
+          }),
         })),
         payments: {
           items: pagePayments.map((payment) => ({

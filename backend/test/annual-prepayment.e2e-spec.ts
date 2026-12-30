@@ -544,15 +544,25 @@ describe('Annual prepayment (e2e)', () => {
       'abono',
     ],
     [
-      'monthly charges already issued',
+      'a paid monthly charge',
       async () => {
         await issueFee(ctx.studentId);
         await issueFee(ctx.studentId, {
           isEnrollmentFee: false,
           conceptId: ctx.conceptId,
+          paidAmount: FEE,
+          status: 'PAID',
         });
       },
-      'Ya tiene cuotas 2027',
+      'Ya pagó cuotas 2027',
+    ],
+    [
+      'charges of another concept',
+      async () => {
+        await issueFee(ctx.studentId);
+        await issueFee(ctx.studentId, { isEnrollmentFee: false });
+      },
+      'de otro concepto',
     ],
     [
       'two fees',

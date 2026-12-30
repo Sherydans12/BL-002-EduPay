@@ -225,6 +225,13 @@ export interface CourseWithStats extends Course {
   collectionRate?: number;
 }
 
+/** Curso del alumno en cada año. */
+export interface StudentYearCourse {
+  academicYearId: number;
+  status: "ACTIVE" | "INACTIVE";
+  course: { name: string };
+}
+
 export interface Guardian {
   id: number;
   rut?: string | null;
@@ -236,6 +243,8 @@ export interface Guardian {
     id: string;
     name: string;
     course: { name: string };
+    /** Solo en la ficha del alumno. */
+    enrollments?: StudentYearCourse[];
     overdueDebt: number;
   }>;
 }
@@ -278,7 +287,14 @@ export interface Student {
   status: StudentStatus;
   financialSetup: FinancialSetupStatus;
   enrollmentStatus?: "ACTIVE" | "INACTIVE";
-  yearBilling?: { enrollmentFeeCount: number; monthlyCount: number };
+  /** Solo en la ficha del alumno. */
+  enrollments?: StudentYearCourse[];
+  yearBilling?: {
+    enrollmentFeeCount: number;
+    monthlyCount: number;
+    /** Pagó el año con la promoción anual. */
+    prepaid: boolean;
+  };
   overdueDebt: number;
   courseId: number;
   guardianId: number;
@@ -310,8 +326,18 @@ export interface PendingStudentReviewItem {
   tokenCount: number;
 }
 
+export interface PlanChargeInput {
+  conceptId: number;
+  /** Lo que se cobra, con el descuento aplicado. */
+  amount: number;
+  dueDate: string;
+  /** Monto normal y motivo de la rebaja (ADR-0035). */
+  listAmount?: number;
+  discountId?: number;
+}
+
 export interface SetupFinancialPlanDto {
-  charges: Array<{ conceptId: number; amount: number; dueDate: string }>;
+  charges: PlanChargeInput[];
   paymentAllocations?: Array<{
     paymentId: number;
     chargeIndex?: number | null;
@@ -319,12 +345,7 @@ export interface SetupFinancialPlanDto {
 }
 
 export interface UpdateFinancialPlanDto {
-  charges: Array<{
-    id?: number;
-    conceptId: number;
-    amount: number;
-    dueDate: string;
-  }>;
+  charges: Array<PlanChargeInput & { id?: number }>;
   paymentAllocations?: Array<{
     paymentId: number;
     chargeIndex?: number | null;
@@ -349,6 +370,96 @@ export type ChargeStatus =
 export type PaymentMethod =
   "CASH" | "DEBIT" | "CREDIT" | "CHECK" | "TRANSFER" | "WEBPAY";
 
+/** Monto normal y descuento de un cargo; lo calcula el servidor (ADR-0035). */
+export interface ChargePricing {
+  listAmount: number;
+  discountAmount: number;
+  percent: number;
+  name: string;
+  isPromotion: boolean;
+}
+
+/** Descuento del catálogo del colegio. */
+export interface Discount {
+  id: number;
+  name: string;
+  /** Porcentaje sugerido; null si se define en cada alumno. */
+  percent: number | null;
+  isActive: boolean;
+}
+
+export interface PlanCoverage {
+  students: number;
+  withPlan: number;
+  prepaid: number;
+  discounted: number;
+  pending: number;
+}
+
+/** Avance de las mensualidades del año y descuentos otorgados. */
+export interface YearPlanSummary {
+  coverage: PlanCoverage;
+  courses: Array<PlanCoverage & { courseId: number; name: string }>;
+  amounts: { list: number; discount: number; billed: number };
+  discounts: Array<{
+    discountId: number | null;
+    name: string;
+    isPromotion: boolean;
+    students: number;
+    amount: number;
+  }>;
+}
+
+export interface StudentPlan {
+  installments: number;
+  minAmount: number;
+  maxAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  discountName: string | null;
+  discountPercent: number | null;
+  isPromotion: boolean;
+}
+
+export interface CoursePlanStudent {
+  enrollmentId: number;
+  studentId: number;
+  name: string;
+  guardianName: string;
+  hasGuardian: boolean;
+  plan: StudentPlan | null;
+  siblings: Array<{
+    studentId: number;
+    name: string;
+    courseName: string;
+    plan: StudentPlan | null;
+  }>;
+  /** Mensualidad más frecuente de su último año, frente a la normal. */
+  previous: {
+    yearLabel: string;
+    amount: number;
+    normalAmount: number;
+    percent: number;
+    reason: string;
+  } | null;
+}
+
+export interface CoursePlan {
+  course: { id: number; name: string };
+  students: CoursePlanStudent[];
+}
+
+export interface IssueMonthlyPlansInput {
+  academicYearId: number;
+  courseId: number;
+  conceptId: number;
+  listAmount: number;
+  firstMonth: number;
+  installments: number;
+  dueDay: number;
+  students: Array<{ enrollmentId: number; amount: number; discountId?: number }>;
+}
+
 export interface Charge {
   enrollment?: { academicYear: { id: number; label: string } };
   id: number;
@@ -359,6 +470,10 @@ export interface Charge {
   isEnrollmentFee?: boolean;
   /** Cargo creado, cubierto o descontado por la promoción anual (ADR-0034). */
   prepaymentId?: number | null;
+  listAmount?: number | null;
+  discountId?: number | null;
+  /** Solo en el estado de cuenta; null si paga lo normal. */
+  pricing?: ChargePricing | null;
   dueDate: string;
   status: ChargeStatus;
   notes?: string | null;
@@ -400,6 +515,10 @@ export interface PrepaymentPreview {
     hasSibling: boolean;
     reason: string | null;
     quote: PrepaymentQuote | null;
+    /** Mensualidades pendientes de su plan que la promoción reemplaza. */
+    replacedInstallments: number;
+    /** Descuento que tenían esas mensualidades. */
+    replacedDiscount?: { name: string; percent: number } | null;
   }>;
 }
 
@@ -1189,6 +1308,8 @@ export interface FinancialDashboard {
     totalOverdueAmount: number;
     healthRate: number;
   };
+  /** Null al ver todos los años. */
+  monthlyPlan?: Omit<YearPlanSummary, "courses"> | null;
 }
 
 export const analyticsApi = {
@@ -1264,6 +1385,17 @@ export const chargesApi = {
       method: "POST",
       body: JSON.stringify(data),
     }),
+  getMonthlyPlans: (academicYearId: number) =>
+    request<YearPlanSummary>(`/charges/monthly-plans/${academicYearId}`),
+  getCoursePlan: (academicYearId: number, courseId: number) =>
+    request<CoursePlan>(
+      `/charges/monthly-plans/${academicYearId}/courses/${courseId}`,
+    ),
+  issueMonthlyPlans: (data: IssueMonthlyPlansInput) =>
+    request<{ studentCount: number; chargeCount: number; totalAmount: number }>(
+      "/charges/monthly-plans",
+      { method: "POST", body: JSON.stringify(data) },
+    ),
   getPlan: (studentId: number, academicYearId = selectedAcademicYearId()) =>
     request<Charge[]>(`/charges/plan/${studentId}${financialYearQuery(academicYearId)}`),
   updateFinancialPlan: (studentId: number, data: UpdateFinancialPlanDto, academicYearId = selectedAcademicYearId()) =>
@@ -1279,7 +1411,11 @@ export const chargesApi = {
 
 // ─── Payment Concepts ─────────────────────────────────────────
 export const conceptsApi = {
-  getAll: () => request<PaymentConcept[]>("/payment-concepts"),
+  /** Con año, los totales son de ese año; sin él, de todos. */
+  getAll: (academicYearId?: number) =>
+    request<PaymentConcept[]>(
+      `/payment-concepts${financialYearQuery(academicYearId)}`,
+    ),
   getOne: (id: number) => request<PaymentConcept>(`/payment-concepts/${id}`),
   create: (data: { name: string; defaultAmount: number; isActive?: boolean }) =>
     request<PaymentConcept>("/payment-concepts", {
@@ -1296,6 +1432,24 @@ export const conceptsApi = {
     }),
   delete: (id: number) =>
     request<PaymentConcept>(`/payment-concepts/${id}`, { method: "DELETE" }),
+};
+
+// ─── Discounts ────────────────────────────────────────────────
+export const discountsApi = {
+  getAll: () => request<Discount[]>("/discounts"),
+  create: (data: { name: string; percent: number | null }) =>
+    request<Discount>("/discounts", {
+      method: "POST",
+      body: JSON.stringify(data),
+    }),
+  update: (
+    id: number,
+    data: Partial<{ name: string; percent: number | null; isActive: boolean }>,
+  ) =>
+    request<Discount>(`/discounts/${id}`, {
+      method: "PUT",
+      body: JSON.stringify(data),
+    }),
 };
 
 // ─── Reports ──────────────────────────────────────────────────

@@ -5,6 +5,7 @@ import {
   paymentAcademicYearWhere,
   requireAcademicYear,
 } from '../academic-years/academic-years.service';
+import { yearPlanSummary } from '../charges/year-plan-summary';
 import { isMatriculaConcept } from '../common/concepts/concept-classifier.helper';
 
 const MONTH_LABELS = [
@@ -64,6 +65,7 @@ export class AnalyticsService {
       paymentsThisYear,
       recentPayments,
       coursesWithCharges,
+      plan,
     ] = await Promise.all([
       this.prisma.student.count({
         where: {
@@ -226,6 +228,8 @@ export class AnalyticsService {
               },
             },
           }),
+      // Without a year there is no single plan to complete.
+      year ? yearPlanSummary(this.prisma, year.tenantId, year.id) : null,
     ]);
 
     // Segmentación Blindada de Cargos (Matrículas vs Mensualidades / Otros)
@@ -435,6 +439,11 @@ export class AnalyticsService {
         totalCollectedAmount: monthlyCollected,
         totalOverdueAmount: monthlyOverdue,
         healthRate: monthlyHealthRate,
+      },
+      monthlyPlan: plan && {
+        coverage: plan.coverage,
+        amounts: plan.amounts,
+        discounts: plan.discounts,
       },
     };
   }

@@ -38,7 +38,7 @@ La pantalla ofrece 7%, 10%, 15% u otro. El servidor acepta entre 1% y 50%, con d
 
 Sin la variable, o con un valor inválido, no hay promoción. La fecha límite se compara con la **fecha del pago**: un pago recibido a tiempo se puede registrar después. El registro guarda además cuándo se ingresó.
 
-**Quién puede usarla.** Matrícula activa en el año, alumno activo, plan configurado, un solo cargo de matrícula de $240.000 sin abono parcial y ningún otro cargo de ese año. Los hermanos van juntos solo si comparten apoderado y todos cumplen. BL-002 no guarda quién tiene arancel rebajado: el operador debe confirmar que no son funcionarios ni becados y que el colegio autorizó los descuentos de hermanos (`regularFeeConfirmed`).
+**Quién puede usarla.** Matrícula activa en el año, alumno activo, plan configurado, un solo cargo de matrícula de $240.000 sin abono parcial y ninguna mensualidad de ese año con pagos. Las mensualidades pendientes del mismo concepto se reemplazan y vuelven al anular el pago; si son de otro concepto, se rechaza ([ADR-0035](ADR-0035-monthly-plans-and-discounts.md)). Los hermanos van juntos solo si comparten apoderado y todos cumplen. Si esas mensualidades tenían un descuento, la pantalla lo muestra. BL-002 no sabe quién es funcionario o becado: el operador debe confirmar que no son funcionarios ni becados y que el colegio autorizó los descuentos de hermanos (`regularFeeConfirmed`).
 
 **Una transacción.** Bloquea las matrículas con `lockCharges` ([ADR-0033](ADR-0033-single-payment-per-charge.md)), vuelve a leer y recién entonces escribe. Otra caja, Webpay y el editor del plan pasan por esa misma fila: solo uno gana.
 
@@ -46,7 +46,7 @@ Sin la variable, o con un valor inválido, no hay promoción. La fecha límite s
 
 Ambas rutas exigen `manage:payments`.
 
-- `GET /payments/annual-prepayment/:academicYearId?studentIds=1,2&discountPercents=7,15`: `{ offer, students: [{ studentId, hasSibling, reason, quote }] }`. `discountPercents` es opcional y sigue el orden de `studentIds`; sin él rige el 7%. `offer` es `null` si está apagada.
+- `GET /payments/annual-prepayment/:academicYearId?studentIds=1,2&discountPercents=7,15`: `{ offer, students: [{ studentId, hasSibling, reason, quote, replacedInstallments, replacedDiscount }] }`. `discountPercents` es opcional y sigue el orden de `studentIds`; sin él rige el 7%. `offer` es `null` si está apagada.
 - `POST /payments/annual-prepayment` (multipart): `academicYearId`, `studentIds` (arreglo JSON), `discountPercents` (arreglo JSON opcional, mismo orden), `expectedAmount`, `regularFeeConfirmed`, `method`, `paymentDate`, `boletaNumber` y `boleta` opcionales. Devuelve el grupo de pago. Sin número de boleta queda pendiente.
 
 ## Efecto en lo demás
@@ -60,7 +60,7 @@ Ambas rutas exigen `manage:payments`.
 | Emisión masiva de matrícula | Ya tiene cargo: se omite. |
 | Editor del plan | No modifica ni borra sus cargos, no reasigna sus pagos y rechaza otra matrícula u otra mensualidad del mismo concepto. |
 | Registrar retiro (ADR-0032) | No hay deuda que anular. El pago y la promoción se conservan; una devolución se gestiona fuera del sistema. |
-| Anular el pago | Quita los diez cargos y devuelve la matrícula a $240.000 por pagar. Vale para todos los alumnos del pago. |
+| Anular el pago | Quita los diez cargos, repone las mensualidades que había reemplazado y devuelve la matrícula a $240.000 por pagar. Vale para todos los alumnos del pago. |
 | Anular la matrícula que se descontó | 409 mientras la promoción siga vigente. Se anula primero la promoción. |
 
 ## Publicación

@@ -46,9 +46,15 @@ import type {
   Student,
   StudentAccountStatement,
   StudentWithdrawal,
+  StudentYearCourse,
 } from "@/lib/api";
 import { formatCLP, formatNumberCLP } from "@/lib/currency-utils";
-import { isCoveredFee, PREPAYMENT_NAME } from "@/lib/annual-prepayment";
+import {
+  formatPercent,
+  isCoveredFee,
+  PREPAYMENT_NAME,
+} from "@/lib/annual-prepayment";
+import { BillingTermsPanel } from "./BillingTermsPanel";
 import { METHOD_LABELS } from "@/lib/payment-method-labels";
 import {
   PaymentReceiptModal,
@@ -141,7 +147,7 @@ function buildMovements(
       sortKind: 0,
       kind: "charge" as const,
       date: charge.dueDate,
-      description: `${charge.concept?.name ?? "Cuota / Arancel"}${isCoveredFee(charge) ? ` · cubierta por la promoción ${PREPAYMENT_NAME}` : ""}`,
+      description: `${charge.concept?.name ?? "Cuota / Arancel"}${isCoveredFee(charge) ? ` · cubierta por la promoción ${PREPAYMENT_NAME}` : charge.pricing ? ` · ${charge.pricing.name} ${formatPercent(charge.pricing.percent)}` : ""}`,
       debit: charge.amount,
       credit: null,
       status: charge.status,
@@ -290,10 +296,24 @@ export default function StudentFinancialStatementPage() {
   const totalOverdue = statement?.summary.totalOverdue ?? 0;
   const totalPending = statement?.summary.totalPending ?? Math.max(0, totalInvoiced - totalPaid);
   const scopeLabel = consolidated ? "Todos los años" : year?.label ?? "Todos los años";
+  /** El curso del año que se mira; sin matrícula en él, el vigente. */
+  const courseLabel = ({
+    course,
+    enrollments,
+  }: {
+    course?: { name: string } | null;
+    enrollments?: StudentYearCourse[];
+  }) => {
+    const enrollment = enrollments?.find(
+      ({ academicYearId }) => academicYearId === year?.id,
+    );
+    if (!enrollment) return course?.name;
+    return `${enrollment.course.name} · ${year?.label}${enrollment.status === "INACTIVE" ? " · retirado" : ""}`;
+  };
   const scopeControl = year && (
     <label className="flex flex-wrap items-center gap-2 text-sm text-[var(--color-text-secondary)] print:hidden">
       Período de la cartola
-      <NativeSelectField>
+      <NativeSelectField className="w-auto">
         <select value={consolidated ? "all" : "year"} onChange={(event) => setConsolidated(event.target.value === "all")} className="min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-[var(--color-text)]">
           <option value="year">{year.label}</option>
           <option value="all">Todos los años</option>
@@ -399,11 +419,11 @@ export default function StudentFinancialStatementPage() {
 
             {/* Botón Reestructurar Deuda */}
             <Link
-              href="/cobranzas/setup"
+              href={`/cobranzas/setup?alumno=${student.id}`}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-blue-500/35 bg-blue-500/10 text-xs font-medium text-blue-300 hover:bg-blue-500/20 hover:text-white transition-all"
             >
               <Wand2 className="h-4 w-4" />
-              <span>Reestructurar Deuda</span>
+              <span>Editar plan</span>
             </Link>
 
             {canWithdraw && (
@@ -476,7 +496,7 @@ export default function StudentFinancialStatementPage() {
                   <span className="font-mono text-blue-300 font-semibold">{student.rut}</span>
                   <span>·</span>
                   <Badge variant="secondary" className="text-xs">
-                    {student.course?.name ?? "Sin curso"}
+                    {courseLabel(student) ?? "Sin curso"}
                   </Badge>
                   {student.status && student.status !== "ACTIVE" && (
                     <Badge variant="destructive" className="text-[10px]">
@@ -570,9 +590,9 @@ export default function StudentFinancialStatementPage() {
                     className="inline-flex items-center gap-1.5 rounded-xl border border-blue-400/40 bg-[var(--color-surface)]/90 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-600/30 hover:border-blue-300 transition-all group shadow-sm"
                   >
                     <span>{sib.name}</span>
-                    {sib.course && (
-                      <span className="text-[10px] text-blue-300 font-normal">
-                        ({sib.course.name})
+                    {courseLabel(sib) && (
+                      <span className="text-xs text-blue-300 font-normal">
+                        ({courseLabel(sib)})
                       </span>
                     )}
                     <ArrowUpRight className="size-3 text-blue-400 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
@@ -591,6 +611,7 @@ export default function StudentFinancialStatementPage() {
 
       <WithdrawalHistory withdrawals={withdrawals} />
       <PrepaymentHistory prepayments={statement?.prepayments ?? []} />
+      <BillingTermsPanel charges={statement?.charges ?? []} />
 
       {/* Tarjetas de Resumen Financiero (KPIs) */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -941,7 +962,7 @@ export default function StudentFinancialStatementPage() {
                 </p>
               </div>
               <Link
-                href="/cobranzas/setup"
+                href={`/cobranzas/setup?alumno=${student.id}`}
                 className="inline-flex items-center gap-1.5 text-xs text-blue-400 hover:text-blue-300 font-semibold"
               >
                 <Wand2 className="w-3.5 h-3.5" /> Modificar en Setup
@@ -954,7 +975,7 @@ export default function StudentFinancialStatementPage() {
                 <p className="font-semibold text-white text-sm">Sin plan de cuotas configurado</p>
                 <p>El alumno aún no tiene cargos anuales asociados.</p>
                 <Link
-                  href="/cobranzas/setup"
+                  href={`/cobranzas/setup?alumno=${student.id}`}
                   className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold text-xs shadow-md"
                 >
                   <Wand2 className="w-3.5 h-3.5" /> Generar Plan Anual
@@ -1001,7 +1022,7 @@ export default function StudentFinancialStatementPage() {
                           }
                           className="text-[10px]"
                         >
-                          {isCancelled ? "Anulada" : isCoveredFee(charge) ? "Cubierta" : isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
+                          {isCancelled ? "Anulada" : charge.amount === 0 ? "Cubierta" : isPaid ? "Pagada" : isOverdue ? "Vencida" : charge.paidAmount > 0 ? "Abonada" : "Pendiente"}
                         </Badge>
                       </div>
 
@@ -1013,6 +1034,18 @@ export default function StudentFinancialStatementPage() {
                             {formatDate(charge.dueDate)}
                           </span>
                         </div>
+                        {charge.pricing && !isCancelled && (
+                          <>
+                            <div className="flex items-center justify-between">
+                              <span className="text-[var(--color-text-muted)]">Monto normal:</span>
+                              <span className="font-mono">{formatCLP(charge.pricing.listAmount)}</span>
+                            </div>
+                            <div className="flex items-center justify-between gap-3 text-emerald-300">
+                              <span>{charge.pricing.name} {formatPercent(charge.pricing.percent)}:</span>
+                              <span className="shrink-0 font-mono">−{formatCLP(charge.pricing.discountAmount)}</span>
+                            </div>
+                          </>
+                        )}
                         <div className="flex items-center justify-between">
                           <span className="text-[var(--color-text-muted)]">Monto Cuota:</span>
                           <span className="font-mono font-semibold text-white">

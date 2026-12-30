@@ -8,6 +8,11 @@ import {
 import { ChargeStatus, PaymentSource, Prisma } from '@prisma/client';
 
 import { lockCharges } from '../charges/charge-lock';
+import {
+  chargePricing,
+  pricingSelect,
+  type ChargePricing,
+} from '../charges/charge-pricing';
 import { todayInChile } from '../common/today-in-chile';
 import { tenantContext } from '../core/tenant/tenant.context';
 import { PrismaService } from '../prisma/prisma.service';
@@ -31,6 +36,10 @@ type Candidate = {
   guardianId: number;
   name: string;
   feeChargeId: number | null;
+  /** Unpaid monthly charges the promotion replaces (ADR-0035). */
+  replaced: Array<{ id: number; amount: number }>;
+  /** Discount those charges had, for the operator to compare. */
+  replacedDiscount: Pick<ChargePricing, 'name' | 'percent'> | null;
   /** Has a sibling enrolled in the year, so another discount is possible. */
   hasSibling: boolean;
   /** Why the promotion does not apply; null when it does. */
@@ -49,11 +58,11 @@ const enrollmentSelect = {
   charges: {
     where: { deletedAt: null, status: { not: ChargeStatus.CANCELLED } },
     select: {
+      ...pricingSelect,
       id: true,
-      amount: true,
       paidAmount: true,
-      isEnrollmentFee: true,
       prepaymentId: true,
+      concept: { select: { name: true } },
     },
   },
 } satisfies Prisma.EnrollmentSelect;
@@ -83,14 +92,17 @@ function discountsByStudent(
 
 function evaluate(
   enrollment: EnrollmentRow,
-  year: string,
+  { year, concept }: PrepaymentOffer,
   hasSibling: boolean,
   discountPercent: number = PREPAYMENT_TERMS.discountPercent,
 ): Candidate {
   const { student, charges } = enrollment;
   const fees = charges.filter(({ isEnrollmentFee }) => isEnrollmentFee);
   const [fee] = fees;
+  const monthly = charges.filter(({ isEnrollmentFee }) => !isEnrollmentFee);
   const normalFee = PREPAYMENT_TERMS.enrollmentFeeAmount;
+
+  const discount = monthly.map(chargePricing).find(Boolean);
 
   let reason: string | null = null;
   if (
@@ -107,8 +119,10 @@ function evaluate(
     reason = `Tiene más de un cargo de matrícula ${year}. Revisa su ficha financiera.`;
   else if (enrollment.financialSetup !== 'CONFIGURED')
     reason = `Su plan ${year} no está configurado. Revísalo primero.`;
-  else if (charges.length > 1)
-    reason = `Ya tiene cuotas ${year}. Revisa su plan antes de aplicar la promoción.`;
+  else if (monthly.some(({ paidAmount }) => paidAmount > 0))
+    reason = `Ya pagó cuotas ${year}. La promoción exige el año completo sin pagos.`;
+  else if (monthly.some((charge) => charge.concept.name !== concept))
+    reason = `Tiene cuotas ${year} de otro concepto. Revisa su plan antes de aplicar la promoción.`;
   else if (fee.amount !== normalFee)
     reason = `Su matrícula es de ${clp(fee.amount)} y la promoción exige la normal de ${clp(normalFee)}.`;
   else if (fee.paidAmount !== 0 && fee.paidAmount !== fee.amount)
@@ -122,6 +136,10 @@ function evaluate(
     guardianId: student.guardianId,
     name: student.name,
     feeChargeId: fee?.id ?? null,
+    replaced: monthly.map(({ id, amount }) => ({ id, amount })),
+    replacedDiscount: discount
+      ? { name: discount.name, percent: discount.percent }
+      : null,
     hasSibling,
     reason,
     quote: reason
@@ -157,7 +175,7 @@ export class AnnualPrepaymentsService {
       tenantId,
       academicYearId,
       studentIds,
-      offer.year,
+      offer,
       discounts,
     );
     return {
@@ -172,12 +190,24 @@ export class AnnualPrepaymentsService {
         minDiscountPercent: PREPAYMENT_TERMS.minDiscountPercent,
         maxDiscountPercent: PREPAYMENT_TERMS.maxDiscountPercent,
       },
-      students: candidates.map(({ studentId, hasSibling, reason, quote }) => ({
-        studentId,
-        hasSibling,
-        reason,
-        quote,
-      })),
+      students: candidates.map(
+        ({
+          studentId,
+          hasSibling,
+          reason,
+          quote,
+          replaced,
+          replacedDiscount,
+        }) => ({
+          studentId,
+          hasSibling,
+          reason,
+          quote,
+          // Monthly charges already issued that this payment settles.
+          replacedInstallments: replaced.length,
+          replacedDiscount,
+        }),
+      ),
     };
   }
 
@@ -244,7 +274,7 @@ export class AnnualPrepaymentsService {
           tenantId,
           dto.academicYearId,
           dto.studentIds,
-          offer.year,
+          offer,
           discounts,
         );
 
@@ -288,6 +318,7 @@ export class AnnualPrepaymentsService {
           enrollmentId,
           feeChargeId,
           quote,
+          replaced,
         } of candidates) {
           await this.apply(tx, {
             tenantId,
@@ -295,6 +326,7 @@ export class AnnualPrepaymentsService {
             enrollmentId,
             feeChargeId: feeChargeId!,
             quote: quote!,
+            replacedIds: replaced.map(({ id }) => id),
             conceptId,
             groupId: group.id,
             method: dto.method,
@@ -319,6 +351,7 @@ export class AnnualPrepaymentsService {
       enrollmentId: number;
       feeChargeId: number;
       quote: PrepaymentQuote;
+      replacedIds: number[];
       conceptId: number;
       groupId: number;
       method: RegisterAnnualPrepaymentDto['method'];
@@ -346,6 +379,11 @@ export class AnnualPrepaymentsService {
       select: { id: true },
     });
 
+    // Linked to the promotion, so voiding its payment brings them back.
+    await tx.charge.updateMany({
+      where: { tenantId, id: { in: input.replacedIds } },
+      data: { deletedAt: new Date(), prepaymentId: prepayment.id },
+    });
     await tx.charge.createMany({
       data: prepaymentDueDates(input.offer.year).map((dueDate) => ({
         tenantId,
@@ -360,7 +398,7 @@ export class AnnualPrepaymentsService {
       })),
     });
     const installments = await tx.charge.findMany({
-      where: { tenantId, prepaymentId: prepayment.id },
+      where: { tenantId, prepaymentId: prepayment.id, deletedAt: null },
       orderBy: { dueDate: 'asc' },
       select: { id: true },
     });
@@ -414,7 +452,7 @@ export class AnnualPrepaymentsService {
     tenantId: string,
     academicYearId: number,
     studentIds: number[],
-    year: string,
+    offer: PrepaymentOffer,
     discounts: ReadonlyMap<number, number>,
   ): Promise<Candidate[]> {
     const rows = await this.enrollments(
@@ -439,7 +477,7 @@ export class AnnualPrepaymentsService {
     return rows.map((row) =>
       evaluate(
         row,
-        year,
+        offer,
         family.some(
           ({ studentId, student }) =>
             studentId !== row.studentId &&

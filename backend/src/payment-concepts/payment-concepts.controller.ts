@@ -7,6 +7,7 @@ import {
   Body,
   Param,
   ParseIntPipe,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
@@ -36,8 +37,11 @@ export class PaymentConceptsController {
   @RequirePermissions('view:payment-concepts')
   @ApiOperation({ summary: 'Listar todos los conceptos activos' })
   @ApiResponse({ status: 200, description: 'Lista de conceptos' })
-  findAll() {
-    return this.service.findAll();
+  findAll(
+    @Query('academicYearId', new ParseIntPipe({ optional: true }))
+    academicYearId?: number,
+  ) {
+    return this.service.findAll(academicYearId);
   }
 
   @Get(':id')

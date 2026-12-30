@@ -21,6 +21,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AcademicYearsService } from '../academic-years/academic-years.service';
 import { tenantContext } from '../core/tenant/tenant.context';
 import {
+  activeDiscountIds,
+  chargePricing,
+  chargeTerms,
+  pricingSelect,
+  type ChargePricing,
+} from './charge-pricing';
+import { isEnrollmentConcept } from './enrollment-concept';
+import {
   PreviewEnrollmentFeesDto,
   FinancialPlanPaymentAllocationDto,
   SetupFinancialPlanDto,
@@ -38,6 +46,8 @@ export interface StudentAccountStatement {
     Charge & {
       concept: PaymentConcept;
       enrollment: { academicYear: { id: number; label: string } };
+      /** Normal amount and discount; null at the normal amount (ADR-0035). */
+      pricing: ChargePricing | null;
     }
   >;
   payments: Array<Payment & { paymentGroup: PaymentGroup | null }>;
@@ -59,14 +69,6 @@ export interface StudentAccountStatement {
       | 'revokedAt'
     > & { enrollment: { academicYear: { label: string } } }
   >;
-}
-
-function isEnrollmentConcept(name: string) {
-  return name
-    .normalize('NFD')
-    .replace(/\p{Diacritic}/gu, '')
-    .toLowerCase()
-    .includes('matricula');
 }
 
 @Injectable()
@@ -495,18 +497,21 @@ export class ChargesService {
             'El plan admite un cargo de matrícula.',
           );
         }
+        const discounts = await activeDiscountIds(tx, enrollment.tenantId);
         const createdChargeIds: number[] = [];
 
         for (const charge of dto.charges) {
+          const isEnrollmentFee = enrollmentConcepts.has(charge.conceptId);
           const createdCharge = await tx.charge.create({
             data: {
               studentId,
               enrollmentId: enrollment.id,
               conceptId: charge.conceptId,
-              isEnrollmentFee: enrollmentConcepts.has(charge.conceptId),
+              isEnrollmentFee,
               amount: charge.amount,
+              ...chargeTerms(charge, isEnrollmentFee, discounts),
               dueDate: new Date(charge.dueDate),
-              status: ChargeStatus.PENDING,
+              status: this.resolveStatusFromPaidAmount(charge.amount, 0),
             },
             select: { id: true },
           });
@@ -590,6 +595,8 @@ export class ChargesService {
         },
         include: {
           concept: true,
+          discount: pricingSelect.discount,
+          prepayment: pricingSelect.prepayment,
           enrollment: {
             select: { academicYear: { select: { id: true, label: true } } },
           },
@@ -686,7 +693,10 @@ export class ChargesService {
 
     return {
       summary: { totalInvoiced, totalPaid, totalOverdue, totalPending },
-      charges,
+      charges: charges.map(({ discount, prepayment, ...charge }) => ({
+        ...charge,
+        pricing: chargePricing({ ...charge, discount, prepayment }),
+      })),
       payments,
       logs,
       prepayments,
@@ -738,7 +748,8 @@ export class ChargesService {
           chargesToDelete.some(
             (charge) =>
               charge.paidAmount > 0 ||
-              charge.status === ChargeStatus.PAID ||
+              // A charge at $0 is settled without any payment.
+              (charge.status === ChargeStatus.PAID && charge.amount > 0) ||
               charge.isEnrollmentFee,
           )
         ) {
@@ -794,19 +805,22 @@ export class ChargesService {
           throw new BadRequestException(
             'La promoción Año completo por adelantado ya cubre la matrícula y las mensualidades de este año.',
           );
+        const discounts = await activeDiscountIds(tx, enrollment.tenantId);
         const chargeIdsByPayloadIndex: number[] = [];
 
         for (const [index, payloadCharge] of dto.charges.entries()) {
           if (!payloadCharge.id) {
+            const isEnrollmentFee = enrollmentConcepts.has(
+              payloadCharge.conceptId,
+            );
             const createdCharge = await tx.charge.create({
               data: {
                 studentId,
                 enrollmentId: enrollment.id,
                 conceptId: payloadCharge.conceptId,
-                isEnrollmentFee: enrollmentConcepts.has(
-                  payloadCharge.conceptId,
-                ),
+                isEnrollmentFee,
                 amount: payloadCharge.amount,
+                ...chargeTerms(payloadCharge, isEnrollmentFee, discounts),
                 dueDate: new Date(payloadCharge.dueDate),
                 status: ChargeStatus.PENDING,
               },
@@ -843,14 +857,21 @@ export class ChargesService {
             );
           }
 
+          const isEnrollmentFee =
+            currentCharge.isEnrollmentFee ||
+            enrollmentConcepts.has(payloadCharge.conceptId);
           await tx.charge.update({
             where: { id: currentCharge.id },
             data: {
               conceptId: payloadCharge.conceptId,
-              isEnrollmentFee:
-                currentCharge.isEnrollmentFee ||
-                enrollmentConcepts.has(payloadCharge.conceptId),
+              isEnrollmentFee,
               amount: payloadCharge.amount,
+              ...chargeTerms(
+                payloadCharge,
+                isEnrollmentFee,
+                discounts,
+                currentCharge,
+              ),
               dueDate: new Date(payloadCharge.dueDate),
             },
           });

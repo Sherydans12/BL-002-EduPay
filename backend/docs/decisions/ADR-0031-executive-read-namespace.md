@@ -495,6 +495,7 @@ Implementada en la rama local `codex/panel-direccion-bl` (base `109ef303`), sin 
 10. El regex del middleware se usó tal como figura en el ADR (sin anclar).
 11. **Estado de `tsc`:** `tsc --noEmit -p tsconfig.json` reporta 5 errores preexistentes en `src/portal/portal.service.spec.ts` (propiedades `enrollment2027`/`historicalEnrollment2027`); no se modificó ese archivo. `tsc -p tsconfig.build.json` y `nest build` pasan.
 12. **Alumnos dados de baja (28-12-2026).** `dashboard` conserva el dinero recibido de matrículas `INACTIVE` de alumnos no eliminados: cuenta en `collectedRevenue`, en los desgloses, en el curso, en los ingresos del mes y en `revenueByMonth`. En `expectedRevenue` suma ese mismo monto. Su saldo impago no entra en emitido, vencido ni pendiente, y el alumno no cuenta en `activeStudents`, `overdueStudentsCount`, `studentsIssued` ni `studentsPaid`. La forma de la respuesta no cambia.
+13. **Mensualidades y descuentos (29-12-2026).** `dashboard` agrega `monthlyPlan` y `discounts`; `enrollment-summary` agrega `monthlyPlan` en `totals` y en cada curso; `financial-summary` agrega `pricing` en cada cargo. Son campos aditivos definidos en [ADR-0035](ADR-0035-monthly-plans-and-discounts.md). Consideran solo alumnos con matrícula `ACTIVE`, por lo que `discounts.billedAmount` puede ser menor que `expectedRevenue`, que incluye lo pagado por los retirados. `financialSetupConfigured` se conserva, pero no indica que las mensualidades estén emitidas: para eso está `monthlyPlan`.
 
 ### Medición para los índices diferidos
 
