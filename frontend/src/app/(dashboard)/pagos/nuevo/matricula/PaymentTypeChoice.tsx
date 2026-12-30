@@ -25,7 +25,7 @@ export function PaymentTypeChoice({
       label: PREPAYMENT_NAME,
       detail: offer.expired
         ? `Terminó el ${deadline}. Solo admite pagos recibidos hasta ese día.`
-        : `${offer.discountPercent}% de descuento y matrícula sin costo, hasta el ${deadline}.`,
+        : `${offer.discountPercent}% de descuento y matrícula sin costo, hasta el ${deadline}. Los hermanos pueden tener otro descuento.`,
     },
   ];
   return (

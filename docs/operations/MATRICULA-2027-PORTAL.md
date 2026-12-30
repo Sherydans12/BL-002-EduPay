@@ -26,5 +26,5 @@ Para el corte inicial, aplica la migración aditiva de borradores en la base de 
 La migración de este corte agrega a BL-002 el identificador persistente de los cargos de matrícula por año y la tarifa en borrador. Sigue el [acuerdo de confirmación](../../backend/docs/decisions/ADR-0029-academic-enrollment-payment-status.md) para coordinar la habilitación con Académico.
 
 - **Guardar tarifa** guarda año, concepto, monto y vencimiento. **Revisar emisión** permite verificar el padrón y **Emitir cargos** comunica el cargo al portal.
-- **Año del plan por alumno** delimita el padrón y la edición. **Agregar mensualidades** pide concepto, monto y calendario. Las cuotas generadas se anexan al plan para revisión antes de guardarlo.
+- Las mensualidades del año se emiten [por curso](MENSUALIDADES-POR-CURSO.md). El plan de un alumno permite ajustar cada cuota, con su monto normal y su descuento.
 - Un pago íntegro aplicado al cargo identificado habilita su confirmación en Académico. Una diferencia pendiente sigue en revisión financiera y una anulación de un pago confirmado se deriva a Administración.

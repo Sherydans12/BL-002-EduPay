@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { analyticsApi, downloadBlob, reportsApi } from "@/lib/api";
 import type { FinancialDashboard } from "@/lib/api";
 import { formatCLP } from "@/lib/currency-utils";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 
 const emptyDashboard: FinancialDashboard = {
   totalActiveStudents: 0,
@@ -61,6 +62,10 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const monthlyPlan = dashboard.monthlyPlan;
+  const monthlyIssued =
+    (dashboard.mensualidadesBreakdown?.totalExpectedAmount ?? 0) > 0;
 
   const loadData = async () => {
     try {
@@ -409,17 +414,17 @@ export default function DashboardPage() {
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-white font-medium">
-                  Recaudación de Colegiaturas
+                  {monthlyIssued ? "Recaudación de Colegiaturas" : "Aún sin cuotas emitidas"}
                 </span>
                 <span className="font-mono font-bold text-emerald-400">
-                  {dashboard.mensualidadesBreakdown?.healthRate ?? 100}%
+                  {monthlyIssued ? `${dashboard.mensualidadesBreakdown?.healthRate}%` : "—"}
                 </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-bg)]">
                 <div
                   className="h-full bg-emerald-500 transition-all duration-500"
                   style={{
-                    width: `${dashboard.mensualidadesBreakdown?.healthRate ?? 100}%`,
+                    width: `${monthlyIssued ? dashboard.mensualidadesBreakdown?.healthRate : 0}%`,
                   }}
                 />
               </div>
@@ -427,6 +432,47 @@ export default function DashboardPage() {
                 <span className="text-emerald-400 font-semibold">{formatCLP(dashboard.mensualidadesBreakdown?.totalCollectedAmount ?? 0)}</span>
                 <span className="text-red-400 font-semibold">{formatCLP(dashboard.mensualidadesBreakdown?.totalOverdueAmount ?? 0)} en mora</span>
               </div>
+              {monthlyPlan && (
+                <dl className="space-y-1.5 border-t border-[var(--color-border)] pt-2.5 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--color-text-secondary)]">
+                      Alumnos con mensualidades
+                    </dt>
+                    <dd className="tabular-nums text-white">
+                      {monthlyPlan.coverage.withPlan} de{" "}
+                      {monthlyPlan.coverage.students}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--color-text-secondary)]">
+                      Con descuento · con promoción
+                    </dt>
+                    <dd className="tabular-nums text-white">
+                      {monthlyPlan.coverage.discounted} ·{" "}
+                      {monthlyPlan.coverage.prepaid}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-[var(--color-text-secondary)]">
+                      Descuentos del año
+                    </dt>
+                    <dd className="tabular-nums text-white">
+                      {formatCLP(monthlyPlan.amounts.discount)}
+                    </dd>
+                  </div>
+                  {monthlyPlan.coverage.pending > 0 && (
+                    <div className="pt-1">
+                      <Link
+                        href="/cobranzas/setup/mensualidades"
+                        className="font-semibold text-blue-300 hover:underline"
+                      >
+                        Configurar a {monthlyPlan.coverage.pending} sin
+                        mensualidades →
+                      </Link>
+                    </div>
+                  )}
+                </dl>
+              )}
             </div>
           </div>
 
@@ -521,11 +567,10 @@ export default function DashboardPage() {
                 </tr>
               ) : (
                 dashboard.recentPayments?.map((p) => {
-                  const dateStr = new Date(p.paymentDate).toLocaleDateString("es-CL", {
+                  const dateStr = formatPaymentDate(p.paymentDate, {
                     day: "2-digit",
                     month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
+                    year: "numeric",
                   });
 
                   return (

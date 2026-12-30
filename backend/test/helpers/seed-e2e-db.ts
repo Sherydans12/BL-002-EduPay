@@ -26,6 +26,7 @@ export async function resetE2eDatabase(prisma: PrismaService): Promise<void> {
   await prisma.annualPrepayment.deleteMany();
   await prisma.paymentGroup.deleteMany();
   await prisma.charge.deleteMany();
+  await prisma.discount.deleteMany();
   await prisma.enrollment.deleteMany();
   await prisma.student.deleteMany();
   await prisma.guardian.deleteMany();

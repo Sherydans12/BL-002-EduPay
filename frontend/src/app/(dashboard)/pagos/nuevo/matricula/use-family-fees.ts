@@ -9,7 +9,11 @@ import {
   type Student,
 } from "@/lib/api";
 import { sessionHasPermission } from "@/lib/academic-year-selection";
-import { previousMonthly } from "@/lib/annual-prepayment";
+import {
+  parseDiscount,
+  previousMonthly,
+  type DiscountChoice,
+} from "@/lib/annual-prepayment";
 import {
   enrollmentFee,
   otherYearsDebt,
@@ -40,7 +44,22 @@ type Loaded = {
   offerFailed: boolean;
 };
 
+type Discounts = ReadonlyMap<number, DiscountChoice>;
+
 const NO_OFFER: PrepaymentPreview = { offer: null, students: [] };
+
+/** Descuentos en el orden de los alumnos; uno sin completar usa el normal. */
+function percentsFor(
+  ids: number[],
+  offer: PrepaymentOffer,
+  discounts: Discounts,
+) {
+  return ids.map(
+    (id) =>
+      parseDiscount(offer, discounts.get(id)?.text ?? "") ??
+      offer.discountPercent,
+  );
+}
 
 /** Familia elegida, con el estado de matrícula de cada alumno en el año. */
 export function useFamilyFees(academicYearId: number, yearLabel: string) {
@@ -49,12 +68,26 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
+  const [discounts, setDiscounts] = useState<Discounts>(new Map());
+  /** Recalculando montos: lo que se ve todavía es del descuento anterior. */
+  const [quoting, setQuoting] = useState(false);
+  const [quoteFailed, setQuoteFailed] = useState(false);
   const sequence = useRef(0);
 
   const load = useCallback(
-    async (next: FamilyRequest, keep?: ReadonlySet<number>) => {
+    async (
+      next: FamilyRequest,
+      keep?: {
+        selected: ReadonlySet<number>;
+        discounts: Discounts;
+        offer: PrepaymentOffer | null;
+      },
+    ) => {
       const current = ++sequence.current;
       setRequest(next);
+      setDiscounts(keep?.discounts ?? new Map());
+      setQuoting(false);
+      setQuoteFailed(false);
       setLoading(true);
       setError(false);
       try {
@@ -69,6 +102,13 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
                 .previewAnnualPrepayment(
                   academicYearId,
                   students.map(({ id }) => id),
+                  keep?.offer && keep.discounts.size
+                    ? percentsFor(
+                        students.map(({ id }) => id),
+                        keep.offer,
+                        keep.discounts,
+                      )
+                    : undefined,
                 )
                 .catch(() => null)
             : Promise.resolve(NO_OFFER);
@@ -105,7 +145,7 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
           offerFailed: preview === null,
         });
         setSelected(
-          keep ??
+          keep?.selected ??
             new Set(
               rows
                 .filter(({ fee }) => fee.state === "PAYABLE")
@@ -131,7 +171,48 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
     setLoading(false);
     setError(false);
     setSelected(new Set());
+    setDiscounts(new Map());
+    setQuoting(false);
+    setQuoteFailed(false);
   }, []);
+
+  /** Los montos los calcula el servidor: cada cambio vuelve a pedirlos. */
+  async function quote(next: Discounts) {
+    if (!loaded?.offer) return;
+    const current = ++sequence.current;
+    const ids = loaded.rows.map(({ student }) => student.id);
+    setQuoting(true);
+    setQuoteFailed(false);
+    try {
+      const preview = await paymentsApi.previewAnnualPrepayment(
+        academicYearId,
+        ids,
+        percentsFor(ids, loaded.offer, next),
+      );
+      if (current !== sequence.current) return;
+      const promotions = new Map(
+        preview.students.map((item) => [item.studentId, item]),
+      );
+      setLoaded({
+        ...loaded,
+        offer: preview.offer,
+        rows: loaded.rows.map((row) => ({
+          ...row,
+          prepayment: promotions.get(row.student.id),
+        })),
+      });
+    } catch {
+      if (current === sequence.current) setQuoteFailed(true);
+    } finally {
+      if (current === sequence.current) setQuoting(false);
+    }
+  }
+
+  function setDiscount(studentId: number, choice: DiscountChoice) {
+    const next = new Map(discounts).set(studentId, choice);
+    setDiscounts(next);
+    void quote(next);
+  }
 
   const toggle = useCallback((studentId: number) => {
     setSelected((current) => {
@@ -156,8 +237,16 @@ export function useFamilyFees(academicYearId: number, yearLabel: string) {
      */
     reload: () =>
       request
-        ? load(request, loaded ? selected : undefined)
+        ? load(
+            request,
+            loaded ? { selected, discounts, offer: loaded.offer } : undefined,
+          )
         : Promise.resolve(),
+    discounts,
+    quoting,
+    quoteFailed,
+    setDiscount,
+    retryQuote: () => void quote(discounts),
     clear,
     toggle,
     select: (ids: number[]) => setSelected(new Set(ids)),

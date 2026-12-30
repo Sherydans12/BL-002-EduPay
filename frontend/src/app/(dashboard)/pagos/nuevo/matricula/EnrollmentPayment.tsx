@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import {
   deadlineError,
+  parseDiscount,
   PREPAYMENT_NAME,
   summarizeQuotes,
 } from "@/lib/annual-prepayment";
@@ -72,6 +73,20 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
       : [],
   );
   const summary = summarizeQuotes(prepaid.map(({ quote }) => quote));
+  /** Con «Otro porcentaje» sin completar no hay total que confirmar. */
+  const incomplete =
+    prepayment && offer
+      ? prepaid.filter(({ student }) => {
+          const choice = family.discounts.get(student.id);
+          return choice && parseDiscount(offer, choice.text) === null;
+        })
+      : [];
+  const ready =
+    !family.loading &&
+    !(
+      prepayment &&
+      (family.quoting || family.quoteFailed || incomplete.length > 0)
+    );
   const count = prepayment ? prepaid.length : lines.length;
   const total = prepayment
     ? summary.total
@@ -136,7 +151,7 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inFlight.current || family.loading || !count) return;
+    if (inFlight.current || !ready || !count) return;
     const invalid = validateDraft(draft);
     if (prepayment && offer && !invalid.paymentDate) {
       const late = deadlineError(offer, draft.paymentDate);
@@ -145,7 +160,7 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
     setErrors(invalid);
     const unconfirmed = prepayment && !regularFee;
     setRegularFeeError(
-      unconfirmed ? "Confirma la mensualidad normal antes de registrar." : "",
+      unconfirmed ? "Marca esta confirmación antes de registrar." : "",
     );
     const firstInvalid = FIELD_IDS.find(([field]) => invalid[field]);
     if (unconfirmed) document.getElementById("prepayment-confirmation")?.focus();
@@ -168,6 +183,9 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
             ...receiptFields,
             academicYearId: year.id,
             studentIds: prepaid.map(({ student }) => student.id),
+            discountPercents: prepaid.map(
+              ({ quote }) => quote.discountPercent,
+            ),
             expectedAmount: total,
           })
         : await paymentsApi.createBatch(
@@ -354,22 +372,42 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
                 yearLabel={year.label}
                 selected={family.selected}
                 prepayment={prepayment}
+                offer={offer}
+                discounts={family.discounts}
                 disabled={submitting || family.loading}
+                onDiscount={(studentId, choice) => {
+                  resetConfirmation();
+                  family.setDiscount(studentId, choice);
+                }}
                 onToggle={(studentId) => {
                   resetConfirmation();
                   family.toggle(studentId);
                 }}
               />
+              {prepayment && family.quoteFailed && (
+                <p role="alert" className="pb-4 text-sm text-red-200">
+                  No se pudo calcular el total con ese descuento.{" "}
+                  <button
+                    type="button"
+                    onClick={family.retryQuote}
+                    className="min-h-11 text-blue-300 underline focus-visible:outline-2"
+                  >
+                    Calcular de nuevo
+                  </button>
+                </p>
+              )}
               {hasPayable && (
                 <div className="space-y-5 border-t border-[var(--color-border)] pt-5">
-                  {prepayment && offer && prepaid.length > 0 && (
+                  {prepayment && offer && prepaid.length > 0 && !incomplete.length && (
                     <PrepaymentReview
                       offer={offer}
-                      summary={summary}
-                      names={prepaid.map(({ student }) => student.name)}
+                      students={prepaid.map(({ student, quote }) => ({
+                        name: student.name,
+                        quote,
+                      }))}
                       confirmed={regularFee}
                       error={regularFeeError}
-                      disabled={submitting}
+                      disabled={submitting || !ready}
                       onConfirm={(confirmed) => {
                         setRegularFee(confirmed);
                         setRegularFeeError("");
@@ -394,7 +432,9 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
                   </div>
                   <div className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-5 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-sm text-[var(--color-text-secondary)]">
-                      {count && prepayment
+                      {incomplete.length
+                        ? `Indica el descuento de ${incomplete.map(({ student }) => student.name).join(" y ")} para ver el total.`
+                        : count && prepayment
                         ? `${PREPAYMENT_NAME} para ${count === 1 ? "1 alumno" : `${count} alumnos`}, en un solo pago.`
                         : count
                         ? `${lines.length === 1 ? "1 matrícula" : `${lines.length} matrículas`}, saldo completo. Para un abono parcial usa Pago general.`
@@ -402,12 +442,16 @@ export function EnrollmentPayment({ year }: { year: AcademicYear }) {
                     </p>
                     <button
                       type="submit"
-                      disabled={submitting || family.loading || !count}
+                      disabled={submitting || !ready || !count}
                       className="min-h-12 w-full shrink-0 whitespace-nowrap rounded-lg bg-[var(--color-primary)] px-6 font-semibold text-white hover:bg-[var(--color-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:opacity-50 sm:w-auto"
                     >
                       {submitting
                         ? "Registrando…"
-                        : `Registrar ${formatCLP(total)}`}
+                        : family.quoting
+                          ? "Calculando…"
+                          : incomplete.length
+                            ? "Registrar"
+                            : `Registrar ${formatCLP(total)}`}
                     </button>
                   </div>
                 </div>

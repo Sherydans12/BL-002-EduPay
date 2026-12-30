@@ -1,13 +1,28 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useFieldArray, useForm, useWatch } from "react-hook-form";
-import { chargesApi, conceptsApi, paymentsApi, studentsApi } from "@/lib/api";
+import {
+  chargesApi,
+  conceptsApi,
+  discountsApi,
+  paymentsApi,
+  studentsApi,
+} from "@/lib/api";
 import { compareCourseNames } from "@/lib/course-order";
 import type {
+  Charge,
   ChargeStatus,
   Course,
+  Discount,
   FinancialSetupStatus,
   Payment,
   PaymentConcept,
@@ -38,13 +53,23 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useSelectedAcademicYear } from "@/components/academic-year-context";
 import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import { EnrollmentFeesPanel } from "@/components/enrollment-fees-panel";
+import { PriceFields } from "@/components/price-fields";
+import {
+  isEnrollmentConcept,
+  monthlyConcepts as listMonthlyConcepts,
+  priceError,
+  priceInput,
+  type Price,
+} from "@/lib/monthly-plan";
+import { MonthlyPlanLink } from "./MonthlyPlanLink";
+import { MonthlyTerms, type MonthlySchedule } from "./MonthlyTerms";
 import { toast } from "sonner";
-import { formatCLP, formatNumberCLP, parseCLP } from "@/lib/currency-utils";
+import { formatCLP } from "@/lib/currency-utils";
+import { formatPaymentDate } from "@/lib/format-payment-date";
 import {
   AlertTriangle,
   CheckCircle2,
   FileText,
-  Info,
   Lock,
   Plus,
   Search,
@@ -54,7 +79,6 @@ import {
   Users,
   CreditCard,
   Sparkles,
-  SlidersHorizontal,
   X,
   RotateCcw,
   Calendar,
@@ -65,7 +89,9 @@ type FilterMode = "PENDING" | "CONFIGURED" | "ALL";
 type ChargeFormRow = {
   id?: number;
   conceptId?: number;
-  amount?: number;
+  amount: number;
+  listAmount: number | null;
+  discountId: number | null;
   dueDate: string;
   status?: ChargeStatus;
   paidAmount?: number;
@@ -77,8 +103,8 @@ type FinancialPlanForm = {
 };
 
 const FILTERS: Array<{ value: FilterMode; label: string }> = [
-  { value: "PENDING", label: "Solo Pendientes" },
-  { value: "CONFIGURED", label: "Configurados" },
+  { value: "PENDING", label: "Sin mensualidades" },
+  { value: "CONFIGURED", label: "Con mensualidades" },
   { value: "ALL", label: "Todos" },
 ];
 
@@ -116,8 +142,39 @@ function getFinancialSetup(student: Student): FinancialSetupStatus {
   return student.financialSetup ?? "PENDING";
 }
 
+const hasMonthlyPlan = (student: Student) =>
+  Boolean(student.yearBilling?.monthlyCount);
+
+const isActiveStudent = (student: Student) =>
+  student.enrollmentStatus !== "INACTIVE";
+
+/** Cargos del plan que se pueden editar, como filas del formulario. */
+const rowPrice = (row?: ChargeFormRow): Price => ({
+  listAmount: row?.listAmount ?? null,
+  discountId: row?.discountId ?? null,
+  amount: Number(row?.amount ?? 0),
+});
+
+const planRows = (charges: Charge[]): ChargeFormRow[] =>
+  editablePlanCharges(charges).map((charge) => ({
+    id: charge.id,
+    conceptId: charge.conceptId,
+    amount: charge.amount,
+    listAmount: charge.listAmount ?? null,
+    discountId: charge.discountId ?? null,
+    dueDate: toDateInputValue(charge.dueDate),
+    status: charge.status,
+    paidAmount: charge.paidAmount,
+    isEnrollmentFee: charge.isEnrollmentFee,
+  }));
+
+/** Una beca completa queda pagada en $0 y sigue siendo editable. */
+const isSettled = ({ status, paidAmount }: ChargeFormRow) =>
+  status === "PAID" && Number(paidAmount) > 0;
+
 function billingLabel(student: Student) {
   const charges = student.yearBilling;
+  if (charges?.prepaid) return "Año pagado con promoción";
   if (charges?.enrollmentFeeCount) {
     return charges.monthlyCount ? "Matrícula y mensualidades" : "Solo matrícula";
   }
@@ -128,18 +185,11 @@ function billingLabel(student: Student) {
 const formatCurrency = formatCLP;
 
 function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString("es-CL", {
+  return formatPaymentDate(value, {
     day: "2-digit",
     month: "short",
     year: "numeric",
   });
-}
-
-function normalizeConceptName(value: string): string {
-  return value
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
 }
 
 function buildDueDate(year: number, monthIndex: number, day = 5): string {
@@ -171,6 +221,9 @@ export default function FinancialSetupRadarPage() {
   const editableYear = selectedYear?.status === "ACTIVE" || selectedYear?.status === "DRAFT";
   const [reloadCount, setReloadCount] = useState(0);
   const [loading, setLoading] = useState(false);
+  const searchParams = useSearchParams();
+  const requestedStudent = Number(searchParams.get("alumno")) || null;
+  const openedStudent = useRef<number | null>(null);
   const [filter, setFilter] = useState<FilterMode>("PENDING");
   const [courseFilter, setCourseFilter] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
@@ -180,19 +233,12 @@ export default function FinancialSetupRadarPage() {
     Record<number, string>
   >({});
   const [concepts, setConcepts] = useState<PaymentConcept[]>([]);
+  const [discounts, setDiscounts] = useState<Discount[]>([]);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [prepaid, setPrepaid] = useState(false);
   const [sheetError, setSheetError] = useState("");
   const sheetRequest = useRef(0);
   const [submitting, setSubmitting] = useState(false);
-
-  // Generator Config State
-  const [showGeneratorOptions, setShowGeneratorOptions] = useState(false);
-  const [genMonthlyAmount, setGenMonthlyAmount] = useState(0);
-  const [genMonthlyConceptId, setGenMonthlyConceptId] = useState("");
-  const [genFirstMonth, setGenFirstMonth] = useState(3);
-  const [genMonthsCount, setGenMonthsCount] = useState<number>(10);
-  const [genDueDay, setGenDueDay] = useState<number>(5);
 
   const [quickPaymentIndex, setQuickPaymentIndex] = useState<number | null>(
     null,
@@ -217,9 +263,18 @@ export default function FinancialSetupRadarPage() {
   });
   const watchedCharges = useWatch({ control, name: "charges" });
   const isEditing = selectedStudent?.financialSetup === "CONFIGURED";
-  const monthlyConcepts = concepts.filter(
-    (concept) =>
-      concept.isActive && /mensualidad|colegiatura/.test(normalizeConceptName(concept.name)),
+  const monthlyConcepts = listMonthlyConcepts(concepts, selectedYear?.label);
+  const conceptName = (id: unknown) =>
+    concepts.find((concept) => concept.id === Number(id))?.name ?? "";
+  /** Mensualidades sin pagos: las que el ajuste conjunto puede cambiar. */
+  const openMonthly = fields.flatMap((field, index) =>
+    !field.isEnrollmentFee &&
+    !Number(field.paidAmount) &&
+    !isEnrollmentConcept(
+      conceptName(watchedCharges?.[index]?.conceptId ?? field.conceptId),
+    )
+      ? [index]
+      : [],
   );
   const courses = useMemo(
     () => [...new Map(students.flatMap((student) => student.course
@@ -295,16 +350,12 @@ export default function FinancialSetupRadarPage() {
     reset({ charges: [] });
     setPaymentHistory([]);
     setPaymentAssignments({});
-    setShowGeneratorOptions(false);
     setSheetError("");
-    setGenMonthlyAmount(0);
-    setGenMonthlyConceptId("");
-    setGenFirstMonth(Number(selectedYear.startDate.slice(5, 7)) || 3);
     setSheetLoading(true);
 
     try {
       const isConfigured = getFinancialSetup(student) === "CONFIGURED";
-      const [paymentsRes, conceptsRes, planRes] = await Promise.all([
+      const [paymentsRes, conceptsRes, planRes, discountsRes] = await Promise.all([
         paymentsApi.getAll({
           studentId: String(student.id),
           page: "1",
@@ -312,8 +363,10 @@ export default function FinancialSetupRadarPage() {
         }, null),
         conceptsApi.getAll(),
         chargesApi.getPlan(student.id, selectedYear.id),
+        discountsApi.getAll(),
       ]);
       if (sheetRequest.current !== request) return;
+      setDiscounts(discountsRes);
 
       const activeConcepts = conceptsRes.filter((concept) => concept.isActive);
       const activeConceptIds = new Set(
@@ -326,7 +379,6 @@ export default function FinancialSetupRadarPage() {
         ) as PaymentConcept[];
 
       const allConcepts = [...activeConcepts, ...planConcepts];
-      const editable = editablePlanCharges(planRes);
       setPrepaid(planRes.some(({ prepaymentId }) => prepaymentId));
       const planChargeIds = new Set(planRes.filter(({ prepaymentId }) => !prepaymentId).map(({ id }) => id));
       const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
@@ -334,19 +386,7 @@ export default function FinancialSetupRadarPage() {
       setConcepts(allConcepts);
 
       if (isConfigured) {
-        const planRows = editable.map((charge) => ({
-          id: charge.id,
-          conceptId: charge.conceptId,
-          amount: charge.amount,
-          dueDate: toDateInputValue(charge.dueDate),
-          status: charge.status,
-          paidAmount: charge.paidAmount,
-          isEnrollmentFee: charge.isEnrollmentFee,
-        }));
-
-        reset({
-          charges: planRows,
-        });
+        reset({ charges: planRows(planRes) });
       }
 
       setPaymentAssignments(
@@ -399,17 +439,7 @@ export default function FinancialSetupRadarPage() {
     const relevantPayments = paymentsRes.data.filter(({ chargeId }) => !chargeId || planChargeIds.has(chargeId));
     setPaymentHistory(relevantPayments);
     setConcepts([...activeConcepts, ...planConcepts]);
-    reset({
-      charges: editablePlanCharges(planRes).map((charge) => ({
-        id: charge.id,
-        conceptId: charge.conceptId,
-        amount: charge.amount,
-        dueDate: toDateInputValue(charge.dueDate),
-        status: charge.status,
-        paidAmount: charge.paidAmount,
-        isEnrollmentFee: charge.isEnrollmentFee,
-      })),
-    });
+    reset({ charges: planRows(planRes) });
     setPaymentAssignments(
       Object.fromEntries(
         relevantPayments.map((payment) => [
@@ -420,11 +450,22 @@ export default function FinancialSetupRadarPage() {
     );
   };
 
+  // Un enlace «Editar plan» de otra pantalla abre directamente a ese alumno.
+  const openRequested = useEffectEvent((loaded: Student[]) => {
+    if (!requestedStudent || openedStudent.current === requestedStudent) return;
+    const student = loaded.find(({ id }) => id === requestedStudent);
+    if (!student) return;
+    openedStudent.current = requestedStudent;
+    void openSetupSheet(student);
+  });
+  useEffect(() => {
+    openRequested(students);
+  }, [students]);
+
   const metrics = useMemo(() => {
-    const total = students.length;
-    const configured = students.filter(
-      (student) => getFinancialSetup(student) === "CONFIGURED",
-    ).length;
+    const active = students.filter(isActiveStudent);
+    const total = active.length;
+    const configured = active.filter(hasMonthlyPlan).length;
     const pending = total - configured;
     const progress = total === 0 ? 0 : Math.round((configured / total) * 100);
 
@@ -435,7 +476,9 @@ export default function FinancialSetupRadarPage() {
     const term = searchTerm.trim().toLowerCase();
     const visibleStudents = students.filter((student) => {
       const matchesStatus =
-        filter === "ALL" || getFinancialSetup(student) === filter;
+        filter === "ALL" ||
+        (isActiveStudent(student) &&
+          hasMonthlyPlan(student) === (filter === "CONFIGURED"));
       const matchesCourse =
         !courseFilter || String(student.courseId) === courseFilter;
       const matchesSearch =
@@ -457,49 +500,86 @@ export default function FinancialSetupRadarPage() {
     });
   }, [courseFilter, filter, searchTerm, students]);
 
-  const generatePlan = () => {
+  const applyMonthlyPrice = (price: Price) => {
+    for (const index of openMonthly) setPrice(index, price);
+    toast.success(
+      `Monto aplicado a ${openMonthly.length} mensualidades. Guarda el plan para confirmar.`,
+    );
+  };
+
+  const setPrice = (index: number, price: Price) => {
+    setValue(`charges.${index}.listAmount`, price.listAmount);
+    setValue(`charges.${index}.discountId`, price.discountId);
+    setValue(`charges.${index}.amount`, price.amount);
+  };
+
+  const addMonthlyCharges = (price: Price, schedule: MonthlySchedule) => {
     const year = Number(selectedYear?.startDate.slice(0, 4));
-    const concept = monthlyConcepts.find(({ id }) => String(id) === genMonthlyConceptId);
-    if (!year || !concept || genMonthlyAmount < 1) {
-      toast.error("Selecciona un concepto de mensualidad e ingresa el monto.");
-      return;
-    }
-    const firstMonthIndex = genFirstMonth - 1;
-    if (firstMonthIndex + genMonthsCount > 12) {
+    if (!year) return;
+    const { conceptId, firstMonth, installments, dueDay } = schedule;
+    if (firstMonth + installments - 1 > 12) {
       toast.error("El calendario elegido supera diciembre del año seleccionado.");
       return;
     }
     const existingMonths = new Set(
       (watchedCharges ?? [])
-        .filter((charge) => Number(charge.conceptId) === concept.id && charge.status !== "CANCELLED")
+        .filter(
+          (charge) =>
+            Number(charge.conceptId) === conceptId ||
+            monthlyConcepts.some(({ id }) => id === Number(charge.conceptId)),
+        )
         .map((charge) => charge.dueDate.slice(0, 7)),
     );
-    const generatedCharges: ChargeFormRow[] = [];
-    for (let index = 0; index < genMonthsCount; index++) {
-      const dueDate = buildDueDate(year, firstMonthIndex + index, genDueDay);
-      if (existingMonths.has(dueDate.slice(0, 7))) continue;
-      generatedCharges.push({
-        conceptId: concept.id,
-        amount: genMonthlyAmount,
+    const added = Array.from({ length: installments }, (_, index) =>
+      buildDueDate(year, firstMonth - 1 + index, dueDay),
+    )
+      .filter((dueDate) => !existingMonths.has(dueDate.slice(0, 7)))
+      .map((dueDate) => ({
+        ...price,
+        conceptId,
         dueDate,
-        status: "PENDING",
+        status: "PENDING" as const,
         paidAmount: 0,
-      });
-    }
-    if (!generatedCharges.length) {
-      toast.info("Ya existen mensualidades de ese concepto para los meses elegidos.");
+      }));
+    if (!added.length) {
+      toast.info("El plan ya tiene mensualidades en los meses elegidos.");
       return;
     }
-    append(generatedCharges);
-    setShowGeneratorOptions(false);
-    toast.success(`${generatedCharges.length} mensualidades agregadas al plan para revisar.`);
+    append(added);
+    toast.success(
+      `${added.length} mensualidades agregadas. Guarda el plan para confirmar.`,
+    );
   };
+
+  /** Una cuota más, con el concepto y monto de la última mensualidad. */
+  const addCharge = () => {
+    const last = (watchedCharges ?? []).at(-1);
+    const concept =
+      concepts.find(({ id }) => id === Number(last?.conceptId)) ??
+      monthlyConcepts[0] ??
+      concepts[0];
+    const year = Number(selectedYear?.startDate.slice(0, 4));
+    const month = last ? Number(last.dueDate.slice(5, 7)) : 2;
+    const amount = concept?.defaultAmount ?? 0;
+    append({
+      conceptId: concept?.id,
+      amount,
+      listAmount: amount,
+      discountId: null,
+      dueDate: buildDueDate(year, Math.min(month, 11)),
+      status: "PENDING",
+      paidAmount: 0,
+    });
+  };
+
+  const addDiscount = (discount: Discount) =>
+    setDiscounts((items) => [...items, discount]);
 
   const removeUnpaidCharges = () => {
     const unpaidIndexes: number[] = [];
     fields.forEach((field, index) => {
       const paid = Number(field.paidAmount ?? 0);
-      if (paid === 0 && field.status !== "PAID" && !field.isEnrollmentFee) {
+      if (paid === 0 && !field.isEnrollmentFee) {
         unpaidIndexes.push(index);
       }
     });
@@ -529,7 +609,7 @@ export default function FinancialSetupRadarPage() {
         ? { id: Number(fields[index].id) }
         : {}),
       conceptId: Number(charge.conceptId ?? fields[index]?.conceptId),
-      amount: parseCLP(charge.amount ?? fields[index]?.amount),
+      ...priceInput(charge),
       dueDate: charge.dueDate || fields[index]?.dueDate || "",
     }));
     const paymentAllocations = paymentHistory.flatMap((payment) => {
@@ -546,10 +626,19 @@ export default function FinancialSetupRadarPage() {
     if (
       charges.length === 0 ||
       charges.some(
-        (charge) => !charge.conceptId || !charge.amount || !charge.dueDate,
+        (charge) => !charge.conceptId || !charge.dueDate,
       )
     ) {
-      toast.error("Completa concepto, vencimiento y monto en todas las filas");
+      toast.error("Completa concepto y vencimiento en todas las filas");
+      return;
+    }
+    const wrong = data.charges.findIndex((charge) =>
+      priceError(charge, charge.isEnrollmentFee),
+    );
+    if (wrong >= 0) {
+      toast.error(
+        `Cuota #${wrong + 1}: ${priceError(data.charges[wrong], data.charges[wrong].isEnrollmentFee)}`,
+      );
       return;
     }
 
@@ -574,7 +663,7 @@ export default function FinancialSetupRadarPage() {
       setReloadCount((count) => count + 1);
     } catch (err: unknown) {
       toast.error(
-        err instanceof Error ? err.message : "Error al configurar deuda",
+        err instanceof Error ? err.message : "No se pudo guardar el plan",
       );
     } finally {
       setSubmitting(false);
@@ -658,6 +747,14 @@ export default function FinancialSetupRadarPage() {
         </div>
       </div>
 
+      {selectedYear && editableYear && !loading && metrics.total > 0 && (
+        <MonthlyPlanLink
+          yearLabel={selectedYear.label}
+          pending={metrics.pending}
+          total={metrics.total}
+        />
+      )}
+
       <EnrollmentFeesPanel onIssued={() => setReloadCount((count) => count + 1)} />
 
       {selectedYear && !editableYear && (
@@ -672,7 +769,7 @@ export default function FinancialSetupRadarPage() {
         <Card className="glass border-[var(--color-border)] bg-[var(--color-surface)] shadow-sm">
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center justify-between gap-3 text-white text-base">
-                <span>Alumnos con cargos</span>
+                <span>Alumnos con mensualidades</span>
               <span className="text-xl font-bold font-mono text-emerald-300">
                 {metrics.progress}%
               </span>
@@ -689,7 +786,7 @@ export default function FinancialSetupRadarPage() {
               />
             </div>
             <div className="flex items-center justify-between text-xs text-[var(--color-text-secondary)]">
-              <span>{metrics.configured} de {metrics.total} configurados</span>
+              <span>{metrics.configured} de {metrics.total} alumnos activos</span>
               <span className="font-semibold text-emerald-400">{metrics.progress}% listo</span>
             </div>
           </CardContent>
@@ -706,7 +803,7 @@ export default function FinancialSetupRadarPage() {
         >
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center justify-between gap-3 text-white text-base">
-              <span>Alumnos Pendientes</span>
+              <span>Sin mensualidades</span>
               <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center text-amber-300">
                 <AlertTriangle className="h-4 w-4" />
               </div>
@@ -718,7 +815,7 @@ export default function FinancialSetupRadarPage() {
                 {metrics.pending}
               </div>
               <span className="text-xs text-amber-200/80 font-medium">
-                Sin plan de cobro anual
+                Falta configurar su año
               </span>
             </div>
           </CardContent>
@@ -731,7 +828,7 @@ export default function FinancialSetupRadarPage() {
         >
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center justify-between gap-3 text-white text-base">
-              <span>Alumnos Operativos</span>
+              <span>Con mensualidades</span>
               <div className="w-8 h-8 rounded-lg bg-emerald-500/20 border border-emerald-500/30 flex items-center justify-center text-emerald-300">
                 <CheckCircle2 className="h-4 w-4" />
               </div>
@@ -743,7 +840,7 @@ export default function FinancialSetupRadarPage() {
                 {metrics.configured}
               </div>
               <span className="text-xs text-[var(--color-text-secondary)] font-medium">
-                Con deuda y pasarela activa
+                Visibles en el Portal de Pagos
               </span>
             </div>
           </CardContent>
@@ -802,7 +899,7 @@ export default function FinancialSetupRadarPage() {
                 <TabsList>
                   {FILTERS.map((item) => (
                     <TabsTrigger key={item.value} value={item.value}>
-                      {item.value === "PENDING" ? "Pendientes" : item.label}
+                      {item.label}
                     </TabsTrigger>
                   ))}
                 </TabsList>
@@ -862,6 +959,7 @@ export default function FinancialSetupRadarPage() {
               <tbody className="divide-y divide-[var(--color-border)]">
                 {filteredStudents.map((student) => {
                   const setup = getFinancialSetup(student);
+                  const ready = hasMonthlyPlan(student);
                   return (
                     <tr
                       key={student.id}
@@ -910,16 +1008,14 @@ export default function FinancialSetupRadarPage() {
                       {/* Estado Financiero */}
                       <td className="px-6 py-4">
                         <Badge
-                          variant={
-                            setup === "CONFIGURED" ? "success" : "destructive"
-                          }
+                          variant={ready ? "success" : "destructive"}
                           className={`gap-1 ${
-                            setup === "CONFIGURED"
+                            ready
                               ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/25"
                               : "bg-amber-500/15 border-amber-500/30 text-amber-300 hover:bg-amber-500/25"
                           }`}
                         >
-                          {setup === "CONFIGURED" ? (
+                          {ready ? (
                             <CheckCircle2 className="w-3 h-3" />
                           ) : (
                             <AlertTriangle className="w-3 h-3" />
@@ -955,7 +1051,7 @@ export default function FinancialSetupRadarPage() {
                             }`}
                           >
                             <Wand2 className="h-3.5 w-3.5" />
-                            <span>{setup === "CONFIGURED" ? "Reestructurar" : "Configurar"}</span>
+                            <span>{ready ? "Editar plan" : "Configurar"}</span>
                           </button>
 
                           {/* Registrar Pago Directo */}
@@ -985,7 +1081,6 @@ export default function FinancialSetupRadarPage() {
           if (!open && !submitting && !quickPaymentSubmitting) {
             closeSetupSheet();
             setPaymentAssignments({});
-            setShowGeneratorOptions(false);
             reset({ charges: [] });
           }
         }}
@@ -998,8 +1093,8 @@ export default function FinancialSetupRadarPage() {
                 <div className="flex flex-wrap items-center gap-2 pr-7">
                   <SheetTitle className="text-xl sm:text-2xl font-bold text-white">
                     {isEditing
-                      ? "Reestructurar Plan Financiero"
-                      : "Configurar Nueva Deuda Anual"}
+                      ? "Plan financiero"
+                      : "Configurar plan financiero"}
                   </SheetTitle>
                   <Badge
                     variant={
@@ -1181,124 +1276,31 @@ export default function FinancialSetupRadarPage() {
                 </p>
               )}
 
-              {/* Bloque Generador Escolar Inteligente */}
-              <div hidden={prepaid} className="rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)]/40 p-4 space-y-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-bold uppercase tracking-wider text-white flex items-center gap-2">
-                      <Wand2 className="w-4 h-4 text-amber-400" />
-                      Agregar mensualidades
-                    </h3>
-                    <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                      Añade cuotas al plan de {selectedYear?.label} y conserva los cargos existentes.
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowGeneratorOptions(!showGeneratorOptions)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-xs font-medium text-[var(--color-text-secondary)] hover:text-white transition-all"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5" />
-                      <span>{showGeneratorOptions ? "Ocultar Parámetros" : "Ajustar Parámetros"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={generatePlan}
-                       disabled={sheetLoading || monthlyConcepts.length === 0 || !showGeneratorOptions}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 text-xs font-bold shadow-md shadow-amber-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50"
-                    >
-                      <Wand2 className="w-3.5 h-3.5" />
-                       <span>Agregar al plan</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Parámetros Expandibles del Generador */}
-                {showGeneratorOptions && (
-                   <div className="p-4 rounded-xl bg-[var(--color-surface)] border border-[var(--color-border)] grid grid-cols-1 sm:grid-cols-3 gap-3.5 text-xs">
-                    <div>
-                       <label htmlFor="monthly-concept" className="block text-sm mb-1">Concepto</label>
-                       <NativeSelectField>
-                         <select id="monthly-concept" value={genMonthlyConceptId}
-                           onChange={(event) => setGenMonthlyConceptId(event.target.value)}
-                           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white">
-                           <option value="">Selecciona una mensualidad</option>
-                           {monthlyConcepts.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-                         </select>
-                       </NativeSelectField>
-                    </div>
-
-                    <div>
-                       <label htmlFor="monthly-amount" className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
-                        Monto Mensualidad ($)
-                      </label>
-                      <input
-                         id="monthly-amount"
-                        type="text"
-                        inputMode="numeric"
-                        value={genMonthlyAmount ? formatNumberCLP(genMonthlyAmount) : ""}
-                        onChange={(e) => setGenMonthlyAmount(parseCLP(e.target.value))}
-                        placeholder="0"
-                        className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white font-mono text-xs outline-none focus:border-[var(--color-primary)]"
-                      />
-                    </div>
-
-                    <div>
-                       <label htmlFor="monthly-count" className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
-                        Cantidad de Cuotas
-                      </label>
-                      <NativeSelectField>
-                        <select
-                           id="monthly-count"
-                          value={genMonthsCount}
-                          onChange={(e) => setGenMonthsCount(Number(e.target.value))}
-                          className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white text-xs outline-none focus:border-[var(--color-primary)]"
-                        >
-                           {Array.from({ length: 12 }, (_, index) => index + 1).map((count) => (
-                             <option key={count} value={count}>{count}</option>
-                           ))}
-                        </select>
-                      </NativeSelectField>
-                    </div>
-
-                     <div>
-                       <label htmlFor="monthly-first-month" className="block text-sm mb-1">Primer mes</label>
-                       <NativeSelectField>
-                         <select id="monthly-first-month" value={genFirstMonth}
-                           onChange={(event) => setGenFirstMonth(Number(event.target.value))}
-                           className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white">
-                           {Array.from({ length: 12 }, (_, index) => (
-                             <option key={index} value={index + 1}>
-                               {new Intl.DateTimeFormat("es-CL", { month: "long", timeZone: "UTC" }).format(new Date(Date.UTC(2027, index, 1)))}
-                             </option>
-                           ))}
-                         </select>
-                       </NativeSelectField>
-                     </div>
-
-                    <div>
-                       <label htmlFor="monthly-due-day" className="block text-[11px] font-semibold text-[var(--color-text-muted)] uppercase mb-1">
-                        Día de Vencimiento
-                      </label>
-                      <NativeSelectField>
-                        <select
-                           id="monthly-due-day"
-                          value={genDueDay}
-                          onChange={(e) => setGenDueDay(Number(e.target.value))}
-                          className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2 text-white text-xs outline-none focus:border-[var(--color-primary)]"
-                        >
-                          <option value={5}>Día 05 de cada mes</option>
-                          <option value={10}>Día 10 de cada mes</option>
-                          <option value={15}>Día 15 de cada mes</option>
-                          <option value={20}>Día 20 de cada mes</option>
-                          <option value={28}>Día 28 de cada mes</option>
-                        </select>
-                      </NativeSelectField>
-                    </div>
-                  </div>
-                )}
-              </div>
+              {!prepaid &&
+                !sheetLoading &&
+                !sheetError &&
+                selectedStudent &&
+                (monthlyConcepts.length ? (
+                  <MonthlyTerms
+                    key={selectedStudent.id}
+                    concepts={monthlyConcepts}
+                    discounts={discounts}
+                    yearLabel={selectedYear?.label ?? ""}
+                    firstMonth={Number(selectedYear?.startDate.slice(5, 7)) || 3}
+                    openPrices={openMonthly.map((index) => rowPrice(watchedCharges?.[index]))}
+                    onAdd={addMonthlyCharges}
+                    onApply={applyMonthlyPrice}
+                    onDiscountCreated={addDiscount}
+                  />
+                ) : (
+                  <p className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-sm text-amber-100">
+                    Crea o activa un concepto de mensualidad en{" "}
+                    <Link href="/dashboard/conceptos" className="underline">
+                      Conceptos de Pago
+                    </Link>{" "}
+                    para agregar las cuotas del año.
+                  </p>
+                ))}
 
               {/* Formulario Principal de Cuotas */}
               <form
@@ -1315,15 +1317,11 @@ export default function FinancialSetupRadarPage() {
                   <div className="space-y-3">
                     {fields.map((field, index) => {
                       const watchedCharge = watchedCharges?.[index];
-                      const paidAmount = Number(
-                        watchedCharge?.paidAmount ?? field.paidAmount ?? 0,
-                      );
-                      const amount = Number(
-                        watchedCharge?.amount ?? field.amount ?? 0,
-                      );
-                      const isPaid =
-                        field.status === "PAID" ||
-                        (amount > 0 && paidAmount >= amount);
+                      const paidAmount = Number(field.paidAmount ?? 0);
+                      const price = rowPrice(watchedCharge ?? field);
+                      const { amount } = price;
+                      const isPaid = isSettled(field);
+                      const isFree = amount === 0 && price.listAmount !== null;
                       const hasPayments = paidAmount > 0;
 
                       return (
@@ -1339,6 +1337,10 @@ export default function FinancialSetupRadarPage() {
                               {isPaid ? (
                                 <Badge className="bg-emerald-500/15 border-emerald-500/30 text-emerald-300 gap-1 text-[11px]">
                                   <CheckCircle2 className="w-3 h-3" /> Pagada
+                                </Badge>
+                              ) : isFree ? (
+                                <Badge className="bg-emerald-500/15 border-emerald-500/30 text-emerald-300 gap-1 text-[11px]">
+                                  <CheckCircle2 className="w-3 h-3" /> Cubierta
                                 </Badge>
                               ) : hasPayments ? (
                                 <Badge className="bg-blue-500/15 border-blue-500/30 text-blue-300 gap-1 text-[11px]">
@@ -1357,7 +1359,7 @@ export default function FinancialSetupRadarPage() {
                             )}
                           </div>
 
-                          <div className="grid gap-3 sm:grid-cols-[minmax(200px,1.2fr)_minmax(140px,0.8fr)_minmax(140px,0.8fr)_auto]">
+                          <div className="grid gap-3 sm:grid-cols-[minmax(200px,1.4fr)_minmax(140px,1fr)_auto]">
                             {/* Concepto */}
                             <div>
                               <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
@@ -1393,35 +1395,10 @@ export default function FinancialSetupRadarPage() {
                               />
                             </div>
 
-                            {/* Monto */}
-                            <div>
-                              <label className="block text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)] mb-1">
-                                Monto ($)
-                              </label>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={
-                                  watchedCharge?.amount !== undefined && watchedCharge?.amount !== null
-                                    ? formatNumberCLP(watchedCharge.amount)
-                                    : field.amount
-                                      ? formatNumberCLP(field.amount)
-                                      : ""
-                                }
-                                onChange={(e) => {
-                                  const val = parseCLP(e.target.value);
-                                  setValue(`charges.${index}.amount`, val, { shouldValidate: true });
-                                }}
-                                disabled={isPaid}
-                                placeholder="0"
-                                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs font-semibold font-mono tabular-nums text-white text-right outline-none focus:border-[var(--color-primary)] disabled:opacity-70"
-                              />
-                            </div>
-
                             {/* Acciones de Cuota */}
                             <div className="flex items-end justify-end gap-1.5">
                               {/* Botón Pagar Rápido */}
-                              {!isPaid && field.id && (
+                              {!isPaid && !isFree && field.id && (
                                 <button
                                   type="button"
                                   onClick={() => openQuickPaymentDialog(index)}
@@ -1454,6 +1431,16 @@ export default function FinancialSetupRadarPage() {
                               )}
                             </div>
                           </div>
+                          <PriceFields
+                            id={`charge-${field.fieldId}`}
+                            subject={`de la cuota ${index + 1}`}
+                            price={price}
+                            discounts={discounts}
+                            isEnrollmentFee={field.isEnrollmentFee}
+                            disabled={isPaid}
+                            onChange={(value) => setPrice(index, value)}
+                            onDiscountCreated={addDiscount}
+                          />
                         </div>
                       );
                     })}
@@ -1465,15 +1452,7 @@ export default function FinancialSetupRadarPage() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        append({
-                          conceptId: concepts[0]?.id,
-                          amount: concepts[0]?.defaultAmount || 45000,
-                          dueDate: buildDueDate(new Date().getFullYear(), fields.length + 2),
-                          status: "PENDING",
-                          paidAmount: 0,
-                        })
-                      }
+                      onClick={addCharge}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2 text-xs font-medium text-white hover:bg-[var(--color-surface-hover)] transition-colors"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -1510,8 +1489,8 @@ export default function FinancialSetupRadarPage() {
                       {submitting
                         ? "Guardando..."
                         : isEditing
-                          ? "💾 Guardar Reestructuración"
-                          : "✨ Crear Setup Financiero"}
+                          ? "Guardar plan"
+                          : "Crear plan"}
                     </button>
                   </div>
                 </div>

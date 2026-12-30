@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Charge, PrepaymentQuote } from "./api";
 import {
+  appliedPercent,
   deadlineError,
   editablePlanCharges,
+  formatPercent,
   isCoveredFee,
+  parseDiscount,
   previousMonthly,
   summarizeQuotes,
 } from "./annual-prepayment";
@@ -11,6 +14,7 @@ import { enrollmentFee } from "./enrollment-fee";
 
 const quote = (credited: number): PrepaymentQuote => ({
   normalAnnualAmount: 2_400_000,
+  discountPercent: 7,
   discountAmount: 168_000,
   enrollmentFeeAmount: 240_000,
   enrollmentFeeCredited: credited,
@@ -44,6 +48,30 @@ describe("summarizeQuotes", () => {
       total: 4_224_000,
       saving: 816_000,
     });
+  });
+});
+
+describe("sibling discount", () => {
+  const limits = { minDiscountPercent: 1, maxDiscountPercent: 50 };
+
+  it("reads whole and decimal percentages, with comma or point", () => {
+    expect(["15", " 10 ", "12,5", "12.35", "50"].map((text) =>
+      parseDiscount(limits, text),
+    )).toEqual([15, 10, 12.5, 12.35, 50]);
+  });
+
+  it("rejects what the server would not accept", () => {
+    for (const text of ["", "0", "0,5", "51", "100", "-15", "12,345", "15%", "1e1", "x"])
+      expect(parseDiscount(limits, text)).toBeNull();
+  });
+
+  it("recovers the percentage from a recorded promotion", () => {
+    const item = { monthlyAmount: 240_000, installments: 10 };
+    expect(
+      [168_000, 360_000, 300_000].map((discountAmount) =>
+        formatPercent(appliedPercent({ ...item, discountAmount })),
+      ),
+    ).toEqual(["7%", "15%", "12,5%"]);
   });
 });
 

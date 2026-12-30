@@ -15,9 +15,21 @@ export class FinancialPlanChargeDto {
   @Min(1)
   conceptId: number;
 
+  /** Amount to bill, discount included; 0 only with a full discount. */
+  @IsInt()
+  @Min(0)
+  amount: number;
+
+  /** Normal amount and reason of the discount (ADR-0035). */
+  @IsOptional()
   @IsInt()
   @Min(1)
-  amount: number;
+  listAmount?: number | null;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  discountId?: number | null;
 
   @IsDateString()
   dueDate: string;

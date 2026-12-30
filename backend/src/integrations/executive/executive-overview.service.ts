@@ -1,5 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import {
+  yearPlanSummary,
+  type PlanCoverage,
+} from '../../charges/year-plan-summary';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   decodeCursor,
@@ -29,6 +33,14 @@ type Breakdown = {
   overdue: number;
   pending: number;
 };
+
+/** Alumnos con y sin mensualidades emitidas (ADR-0035). */
+const monthlyPlan = (coverage: PlanCoverage) => ({
+  studentsWithPlan: coverage.withPlan,
+  studentsPending: coverage.pending,
+  studentsPrepaid: coverage.prepaid,
+  studentsWithDiscount: coverage.discounted,
+});
 
 /** Fecha civil de Chile (YYYY-MM-DD) de un instante; solo para isInstitutional. */
 function chileDate(instant: Date): string {
@@ -111,6 +123,7 @@ export class ExecutiveOverviewService {
       [paid],
       projection,
       courses,
+      plan,
     ] = await Promise.all([
       this.prisma.$queryRaw<{ as_of: string }[]>(Prisma.sql`
         SELECT to_char(${today}, 'YYYY-MM-DD') AS as_of`),
@@ -241,6 +254,7 @@ export class ExecutiveOverviewService {
           AND co."academicYearId" = ${year.id}
           AND co."deletedAt" IS NULL
         ORDER BY co.name, co.id`),
+      yearPlanSummary(this.prisma, tenantId, year.id),
     ]);
 
     const fee = breakdownRows.find((row) => row.is_fee);
@@ -281,6 +295,21 @@ export class ExecutiveOverviewService {
         studentsPaid: matricula?.paid ?? 0,
       },
       mensualidadesBreakdown: breakdown(monthly),
+      monthlyPlan: monthlyPlan(plan.coverage),
+      /** Matrícula y mensualidades: normal - descuentos = emitido. */
+      discounts: {
+        listAmount: plan.amounts.list,
+        discountAmount: plan.amounts.discount,
+        billedAmount: plan.amounts.billed,
+        items: plan.discounts.map(
+          ({ name, isPromotion, students, amount }) => ({
+            name,
+            isPromotion,
+            students,
+            amount,
+          }),
+        ),
+      },
       revenueByMonth: byMonth,
       courses: courses.map((course) => ({
         canonicalCourseId: course.canonical_course_id,
@@ -343,7 +372,7 @@ export class ExecutiveOverviewService {
       overdue: number;
     };
 
-    const [[totals], [projectionTotals], rows] = await Promise.all([
+    const [[totals], [projectionTotals], rows, plan] = await Promise.all([
       this.prisma.$queryRaw<Counters[]>(Prisma.sql`
         SELECT ${counters} FROM (${perEnrollment}) x`),
       this.prisma.$queryRaw<
@@ -399,7 +428,9 @@ export class ExecutiveOverviewService {
           ${cursor ? Prisma.sql`AND (co.name, co.id) > (${cursor.sort}, ${cursor.id})` : Prisma.empty}
         ORDER BY co.name, co.id
         LIMIT ${query.limit + 1}`),
+      yearPlanSummary(this.prisma, tenantId, year.id),
     ]);
+    const plans = new Map(plan.courses.map((row) => [row.courseId, row]));
 
     const page = rows.slice(0, query.limit);
     const last = page[page.length - 1];
@@ -420,11 +451,15 @@ export class ExecutiveOverviewService {
 
     return {
       canonicalAcademicYearId: query.canonicalAcademicYearId,
-      totals: item({ ...totals, ...projectionTotals }),
+      totals: {
+        ...item({ ...totals, ...projectionTotals }),
+        monthlyPlan: monthlyPlan(plan.coverage),
+      },
       items: page.map((row) => ({
         canonicalCourseId: row.canonical_course_id,
         courseName: row.name,
         ...item(row),
+        monthlyPlan: monthlyPlan(plans.get(row.id)!),
       })),
       nextCursor:
         rows.length > query.limit && last

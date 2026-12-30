@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
+import { useSelectedAcademicYear } from "@/components/academic-year-context";
+import { DiscountCatalog } from "@/components/discount-catalog";
+import { NativeSelectField } from "@/components/ui/dropdown-chevron";
 import { conceptsApi } from "@/lib/api";
 import type { PaymentConcept } from "@/lib/api";
+import Link from "next/link";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -52,6 +56,10 @@ const conceptSchema = z.object({
 type ConceptFormData = z.infer<typeof conceptSchema>;
 
 export default function ConceptosPage() {
+  const year = useSelectedAcademicYear();
+  const [allYears, setAllYears] = useState(false);
+  const totalsYearId = allYears ? undefined : year?.id;
+  const scopeLabel = allYears || !year ? "todos los años" : year.label;
   const [concepts, setConcepts] = useState<PaymentConcept[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
@@ -72,21 +80,28 @@ export default function ConceptosPage() {
     defaultValues: { isActive: true },
   });
 
-  const loadData = async () => {
-    setLoading(true);
-    try {
-      const data = await conceptsApi.getAll();
-      setConcepts(data);
-    } catch {
-      toast.error("Error al cargar los conceptos de pago");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadData = useCallback(
+    async (isCurrent: () => boolean = () => true) => {
+      setLoading(true);
+      try {
+        const data = await conceptsApi.getAll(totalsYearId);
+        if (isCurrent()) setConcepts(data);
+      } catch {
+        if (isCurrent()) toast.error("Error al cargar los conceptos de pago");
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    },
+    [totalsYearId],
+  );
 
   useEffect(() => {
-    void loadData();
-  }, []);
+    let current = true;
+    void loadData(() => current);
+    return () => {
+      current = false;
+    };
+  }, [loadData]);
 
   const openCreateDialog = () => {
     setEditingConcept(null);
@@ -157,7 +172,7 @@ export default function ConceptosPage() {
     const activeCount = concepts.filter((c) => c.isActive).length;
     const totalBilled = concepts.reduce((s, c) => s + (c.totalBilled || 0), 0);
     const totalCollected = concepts.reduce((s, c) => s + (c.totalCollected || 0), 0);
-    const overallRate = totalBilled > 0 ? Math.round((totalCollected / totalBilled) * 100) : 100;
+    const overallRate = totalBilled > 0 ? Math.round((totalCollected / totalBilled) * 100) : 0;
     return { totalConcepts, activeCount, totalBilled, totalCollected, overallRate };
   }, [concepts]);
 
@@ -212,7 +227,7 @@ export default function ConceptosPage() {
             {formatCLP(stats.totalBilled)}
           </p>
           <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-            Compromiso histórico
+            Cobros de {scopeLabel}, con descuentos aplicados
           </p>
         </div>
 
@@ -238,14 +253,17 @@ export default function ConceptosPage() {
 
         <div className="glass rounded-2xl border border-[var(--color-border)] p-4 shadow-sm">
           <span className="text-xs font-medium text-[var(--color-text-muted)]">
-            Configuración Rápida
+            Por cobrar
           </span>
-          <div className="mt-2 text-xs text-blue-300 font-semibold">
-            Matrículas & Mensualidades
-          </div>
-          <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-            Disponibles en módulo de cobro
+          <p className="mt-2 font-mono text-2xl font-bold text-white">
+            {formatCLP(Math.max(stats.totalBilled - stats.totalCollected, 0))}
           </p>
+          <Link
+            href="/cobranzas/setup/mensualidades"
+            className="mt-1 inline-block text-xs font-semibold text-blue-300 hover:underline"
+          >
+            Mensualidades por curso →
+          </Link>
         </div>
       </div>
 
@@ -262,9 +280,21 @@ export default function ConceptosPage() {
           />
         </div>
 
-        <span className="text-xs text-[var(--color-text-muted)]">
-          {filtered.length} concepto(s) disponible(s)
-        </span>
+        {year && (
+          <label className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm text-[var(--color-text-secondary)]">
+            Totales de
+            <NativeSelectField className="w-auto">
+              <select
+                value={allYears ? "all" : "year"}
+                onChange={({ target }) => setAllYears(target.value === "all")}
+                className="min-h-11 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 text-white"
+              >
+                <option value="year">{year.label}</option>
+                <option value="all">Todos los años</option>
+              </select>
+            </NativeSelectField>
+          </label>
+        )}
       </div>
 
       {/* Tabla de Conceptos */}
@@ -291,7 +321,7 @@ export default function ConceptosPage() {
                 <tr className="text-[11px] uppercase tracking-wider text-[var(--color-text-muted)]">
                   <th className="px-6 py-3.5">Nombre del Concepto</th>
                   <th className="px-6 py-3.5">Monto Base Sugerido</th>
-                  <th className="px-6 py-3.5">Rendimiento Histórico</th>
+                  <th className="px-6 py-3.5">Recaudado · {scopeLabel}</th>
                   <th className="px-6 py-3.5 text-center">Estado</th>
                   <th className="px-6 py-3.5 text-right">Acciones</th>
                 </tr>
@@ -388,6 +418,8 @@ export default function ConceptosPage() {
         )}
       </div>
 
+      <DiscountCatalog year={year} />
+
       {/* Modal Crear / Editar Concepto */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
         <DialogContent className="sm:max-w-md bg-[var(--color-surface)] border-[var(--color-border)] text-white shadow-2xl">
@@ -407,7 +439,7 @@ export default function ConceptosPage() {
               </label>
               <input
                 {...register("name")}
-                placeholder="Ej: Mensualidad Marzo 2026"
+                placeholder="Ej: Mensualidad 2027"
                 className="w-full rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2.5 text-xs text-white focus:border-[var(--color-primary)] outline-none"
               />
               {errors.name && (

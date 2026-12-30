@@ -1,4 +1,5 @@
 import type {
+  AnnualPrepayment,
   Charge,
   PaymentGroup,
   PrepaymentOffer,
@@ -30,6 +31,50 @@ export function editablePlanCharges(charges: Charge[]): Charge[] {
   return charges.filter(
     ({ status, prepaymentId }) => status !== "CANCELLED" && !prepaymentId,
   );
+}
+
+/** Lo elegido para un alumno; `custom` cuando se escribe a mano. */
+export interface DiscountChoice {
+  custom: boolean;
+  text: string;
+}
+
+/** `12,5` o `12.5` como número; null si no es un porcentaje admitido. */
+export function parseDiscount(
+  offer: Pick<PrepaymentOffer, "minDiscountPercent" | "maxDiscountPercent">,
+  text: string,
+): number | null {
+  const value = text.trim();
+  if (!/^\d{1,2}([.,]\d{1,2})?$/.test(value)) return null;
+  const percent = Number(value.replace(",", "."));
+  return percent >= offer.minDiscountPercent &&
+    percent <= offer.maxDiscountPercent
+    ? percent
+    : null;
+}
+
+export function discountError(
+  offer: Pick<PrepaymentOffer, "minDiscountPercent" | "maxDiscountPercent">,
+  text: string,
+): string | undefined {
+  return parseDiscount(offer, text) === null
+    ? `Escribe un porcentaje entre ${offer.minDiscountPercent} y ${offer.maxDiscountPercent}, con dos decimales como máximo.`
+    : undefined;
+}
+
+/** `12.5` como `12,5%`. */
+export function formatPercent(percent: number): string {
+  return `${percent.toLocaleString("es-CL", { maximumFractionDigits: 2 })}%`;
+}
+
+/** El registro guarda el valor normal y lo descontado: de ahí sale el porcentaje. */
+export function appliedPercent(
+  item: Pick<
+    AnnualPrepayment,
+    "monthlyAmount" | "installments" | "discountAmount"
+  >,
+): number {
+  return (item.discountAmount * 100) / (item.monthlyAmount * item.installments);
 }
 
 export interface PrepaymentSummary {

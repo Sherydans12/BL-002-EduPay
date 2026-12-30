@@ -33,18 +33,29 @@ Una deuda de otro año aparece como aviso y no impide cobrar la matrícula.
 Con la promoción activa y `manage:payments`, aparece **Qué paga la familia**. Elige **Año completo por adelantado** y verás el valor normal, el descuento, la matrícula sin costo y el total antes de confirmar.
 
 1. Revisa los alumnos marcados. Quien no puede usarla muestra el motivo.
-2. Confirma que pagan la mensualidad normal. No aplica a funcionarios, segundo hijo ni becados. El sistema no lo sabe: la **mensualidad del año anterior** es solo una pista.
-3. Elige medio, fecha y boleta. Un pago con varios hermanos lleva una boleta por el total.
+2. Si corresponde un descuento de hermanos, elígelo en **Descuento**, debajo del alumno.
+3. Marca la confirmación. La promoción no aplica a funcionarios ni becados, y el sistema no sabe quiénes son: la **mensualidad del año anterior** es solo una pista.
+4. Elige medio, fecha y boleta. Un pago con varios hermanos lleva una boleta por el total.
 
-Por alumno son $2.232.000. Si ya pagó la matrícula son $1.992.000, y conserva su pago y su boleta anteriores. Quedan pagadas las diez mensualidades, de marzo a diciembre, y la matrícula aparece **cubierta por la promoción**. La ficha financiera muestra quién la aplicó, cuándo y con qué montos.
+Sin descuento de hermanos son $2.232.000 por alumno. Si ya pagó la matrícula, sus $240.000 se restan y conserva su pago y su boleta anteriores. Si ya tenía mensualidades pendientes, el pago las reemplaza y la pantalla indica cuántas y qué descuento tenían. Quedan pagadas las diez mensualidades, de marzo a diciembre, y la matrícula aparece **cubierta por la promoción**. La ficha financiera muestra quién la aplicó, cuándo y con qué montos.
+
+### Descuento de hermanos
+
+Aparece cuando el apoderado tiene dos o más hijos con matrícula activa en el año. Cada alumno lleva el suyo: 7% de la promoción, 10%, 15% u **Otro porcentaje**, de 1 a 50 y con hasta dos decimales. Reemplaza al 7%, no se suma, y se calcula sobre el valor normal de $2.400.000.
+
+Ejemplo: un hijo con 7% paga $2.232.000 y el segundo con 15% paga $2.040.000. El total es $4.272.000, con una sola boleta. Con tres hijos o más, elige el porcentaje de cada uno.
+
+Si los hermanos pagan en días distintos, el descuento también se puede aplicar a uno solo. Si el alumno no tiene mensualidades de años anteriores, la pantalla pide confirmar que sea antiguo. El porcentaje queda en su ficha financiera, con 2027 o **Todos los años** en **Período de la cartola**.
 
 | Mensaje | Qué hacer |
 |---|---|
+| El descuento de hermanos exige otro hijo | El apoderado tiene un solo hijo activo ese año. Revisa si el hermano está asociado a otro apoderado. |
 | Tiene un abono en la matrícula | Completa o anula ese abono primero. |
-| Ya tiene cuotas del año | Revisa su plan en **Setup Financiero**. |
+| Ya pagó cuotas del año | La promoción exige el año completo sin pagos. Cobra las cuotas que faltan. |
+| Tiene cuotas de otro concepto | Revisa su plan en **Setup Financiero**. |
 | El total cambió | Alguien cobró mientras tanto. Revisa el detalle nuevo y confirma otra vez. |
 
-Para deshacerla, anula su pago en **Historial Pagos**. Se anula para todos los alumnos de ese pago: salen las mensualidades y la matrícula vuelve a estar por pagar. Si se había descontado una matrícula ya pagada, esa matrícula sigue pagada.
+Para deshacerla, anula su pago en **Historial Pagos**. Se anula para todos los alumnos de ese pago: salen las mensualidades pagadas, vuelven las que tenía antes y la matrícula queda por pagar. Si se había descontado una matrícula ya pagada, esa matrícula sigue pagada.
 
 Si el alumno se retira, el pago se conserva. Una devolución se acuerda y registra fuera del sistema.
 

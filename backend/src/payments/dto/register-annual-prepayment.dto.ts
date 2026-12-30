@@ -8,6 +8,7 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsNumber,
   IsOptional,
   IsString,
   Matches,
@@ -23,8 +24,8 @@ const MANUAL_METHODS = [
   'TRANSFER',
 ] as const;
 
-/** Multipart sends `studentIds` as a JSON array. */
-function toIds(value: unknown): unknown {
+/** Multipart sends lists as JSON arrays. */
+function toList(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   try {
     return JSON.parse(value) as unknown;
@@ -39,7 +40,7 @@ export class RegisterAnnualPrepaymentDto {
   @Min(1)
   academicYearId: number;
 
-  @Transform(({ value }: { value: unknown }) => toIds(value))
+  @Transform(({ value }: { value: unknown }) => toList(value))
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(10)
@@ -48,20 +49,34 @@ export class RegisterAnnualPrepaymentDto {
   @Min(1, { each: true })
   studentIds: number[];
 
+  /**
+   * Discount of each student, in the order of `studentIds`. Without it everyone
+   * gets the promotion's. The service checks limits and who can have another.
+   */
+  @IsOptional()
+  @Transform(({ value }: { value: unknown }) => toList(value))
+  @IsArray()
+  @IsNumber({}, { each: true })
+  discountPercents?: number[];
+
   /** Total confirmed on screen. It never sets the price: a mismatch is a 409. */
   @Type(() => Number)
   @IsInt()
   @Min(1)
   expectedAmount: number;
 
-  /** BL-002 does not store who has a reduced fee: the operator confirms it. */
+  /**
+   * BL-002 does not store who has a reduced fee, nor who authorized a sibling
+   * discount: the operator confirms both.
+   */
   // Read from the raw body: implicit conversion turns the text "false" into true.
   @Transform(
     ({ obj }: { obj: { regularFeeConfirmed?: unknown } }) =>
       obj.regularFeeConfirmed === true || obj.regularFeeConfirmed === 'true',
   )
   @Equals(true, {
-    message: 'Confirma que los alumnos pagan la mensualidad normal.',
+    message:
+      'Confirma la mensualidad normal y los descuentos de hermanos autorizados.',
   })
   regularFeeConfirmed: boolean;
 

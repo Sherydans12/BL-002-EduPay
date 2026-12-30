@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ChargeStatus, PaymentSource, Prisma } from '@prisma/client';
 import { lockCharges } from '../charges/charge-lock';
+import { chargePricing, pricingSelect } from '../charges/charge-pricing';
 import { stripRut } from '../common/rut/rut.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { SyncPortalPaymentDto } from './dto/sync-portal-payment.dto';
@@ -89,12 +90,11 @@ export class PortalService {
               },
               orderBy: [{ dueDate: 'asc' }, { id: 'asc' }],
               select: {
+                ...pricingSelect,
                 id: true,
-                amount: true,
                 paidAmount: true,
                 dueDate: true,
                 status: true,
-                isEnrollmentFee: true,
                 enrollment: {
                   select: {
                     academicYear: { select: { id: true, label: true } },
@@ -131,6 +131,7 @@ export class PortalService {
       const installments = (student.charges ?? []).map((charge) => {
         const amount = charge.amount ?? 0;
         const paidAmount = charge.paidAmount ?? 0;
+        const pricing = chargePricing(charge);
 
         return {
           id: charge.id,
@@ -143,6 +144,8 @@ export class PortalService {
           outstandingAmount: Math.max(amount - paidAmount, 0),
           status: this.toPortalStatus(charge.status, charge.dueDate, today),
           ...(charge.isEnrollmentFee ? { isEnrollmentFee: true } : {}),
+          // Normal amount and discount, only when there is one (ADR-0035).
+          ...(pricing ? { pricing } : {}),
           concept: charge.concept
             ? {
                 id: charge.concept?.id ?? null,

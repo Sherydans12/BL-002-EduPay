@@ -13,6 +13,7 @@ import { validateNameTokenPreservation } from './student-name-validation.util';
 import { EnrollmentStatus, Prisma, StudentStatus } from '@prisma/client';
 import { buildWorkbook } from '../common/excel/excel.helper';
 import { buildStudentSearchWhere } from '../common/search/flexible-search';
+import { isMonthlyCharge } from '../charges/year-plan-summary';
 import { AcademicYearsService } from '../academic-years/academic-years.service';
 import { AcademicAuthorityService } from '../academic-authority/academic-authority.service';
 
@@ -219,7 +220,11 @@ export class StudentsService {
       course: true,
       charges: {
         where: { deletedAt: null, status: { not: 'CANCELLED' as const } },
-        select: { isEnrollmentFee: true, concept: { select: { name: true } } },
+        select: {
+          isEnrollmentFee: true,
+          prepaymentId: true,
+          concept: { select: { name: true } },
+        },
       },
     } as const;
     type YearAwareStudent = Prisma.StudentGetPayload<{
@@ -263,16 +268,12 @@ export class StudentsService {
         const enrollment = enrollments?.[0];
         const billing = enrollment?.charges.reduce(
           (summary, charge) => {
-            const name = charge.concept.name
-              .normalize('NFD')
-              .replace(/\p{Diacritic}/gu, '')
-              .toLowerCase();
-            if (charge.isEnrollmentFee || name.includes('matricula'))
-              summary.enrollmentFeeCount++;
-            if (/mensualidad|colegiatura/.test(name)) summary.monthlyCount++;
+            if (isMonthlyCharge(charge)) summary.monthlyCount++;
+            else summary.enrollmentFeeCount++;
+            summary.prepaid ||= charge.prepaymentId !== null;
             return summary;
           },
-          { enrollmentFeeCount: 0, monthlyCount: 0 },
+          { enrollmentFeeCount: 0, monthlyCount: 0, prepaid: false },
         );
         const overdueDebt = charges.reduce(
           (sum, charge) => sum + Math.max(0, charge.amount - charge.paidAmount),
@@ -307,15 +308,24 @@ export class StudentsService {
   }
 
   async findOne(id: number) {
+    // `course` es el del año vigente; la ficha muestra el del año que se mira.
+    const enrollments = {
+      select: {
+        academicYearId: true,
+        status: true,
+        course: { select: { name: true } },
+      },
+    };
     const student = await this.prisma.student.findFirst({
       where: { id, deletedAt: null },
       include: {
         course: true,
+        enrollments,
         guardian: {
           include: {
             students: {
               where: { deletedAt: null },
-              include: { course: true },
+              include: { course: true, enrollments },
               orderBy: { name: 'asc' },
             },
           },

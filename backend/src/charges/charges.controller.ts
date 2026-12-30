@@ -11,7 +11,9 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ChargesService } from './charges.service';
+import { MonthlyPlansService } from './monthly-plans.service';
 import { StudentWithdrawalsService } from './student-withdrawals.service';
+import { IssueMonthlyPlansDto } from './dto/issue-monthly-plans.dto';
 import { RegisterWithdrawalDto } from './dto/register-withdrawal.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { PermissionsGuard } from '../auth/guards/permissions.guard';
@@ -28,7 +30,35 @@ export class ChargesController {
   constructor(
     private readonly chargesService: ChargesService,
     private readonly withdrawalsService: StudentWithdrawalsService,
+    private readonly monthlyPlans: MonthlyPlansService,
   ) {}
+
+  /** ADR-0035: monthly charges by course, exceptions included. */
+  @Get('monthly-plans/:academicYearId')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  monthlyPlansOverview(
+    @Param('academicYearId', ParseIntPipe) academicYearId: number,
+  ) {
+    return this.monthlyPlans.overview(academicYearId);
+  }
+
+  @Get('monthly-plans/:academicYearId/courses/:courseId')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  monthlyPlansCourse(
+    @Param('academicYearId', ParseIntPipe) academicYearId: number,
+    @Param('courseId', ParseIntPipe) courseId: number,
+  ) {
+    return this.monthlyPlans.course(academicYearId, courseId);
+  }
+
+  @Post('monthly-plans')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions('manage:payments')
+  issueMonthlyPlans(@Body() dto: IssueMonthlyPlansDto) {
+    return this.monthlyPlans.issue(dto);
+  }
 
   /** ADR-0032: what a withdrawal would cancel, and the ones registered. */
   @Get('withdrawals/:studentId')

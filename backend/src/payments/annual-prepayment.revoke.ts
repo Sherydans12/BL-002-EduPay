@@ -21,7 +21,8 @@ export async function lockGroupCharges(
 
 /**
  * Undoes the promotions paid by a voided group (ADR-0034): removes the ten
- * charges and makes a covered enrollment fee payable again.
+ * charges, restores the ones they replaced and makes a covered enrollment fee
+ * payable again.
  */
 export async function revokePrepayments(
   tx: Prisma.TransactionClient,
@@ -52,6 +53,15 @@ export async function revokePrepayments(
     },
   });
   for (const prepayment of prepayments) {
+    // Unpaid monthly charges the promotion had replaced (ADR-0035).
+    const replaced = await tx.charge.findMany({
+      where: {
+        prepaymentId: prepayment.id,
+        isEnrollmentFee: false,
+        deletedAt: { not: null },
+      },
+      select: { id: true },
+    });
     await tx.charge.updateMany({
       where: {
         prepaymentId: prepayment.id,
@@ -59,6 +69,10 @@ export async function revokePrepayments(
         deletedAt: null,
       },
       data: { deletedAt: revokedAt },
+    });
+    await tx.charge.updateMany({
+      where: { id: { in: replaced.map(({ id }) => id) } },
+      data: { deletedAt: null, prepaymentId: null },
     });
     await tx.charge.updateMany({
       where: { prepaymentId: prepayment.id, isEnrollmentFee: true },

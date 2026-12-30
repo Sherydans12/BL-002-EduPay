@@ -86,6 +86,14 @@ vez, Webpay simultáneo, anulación, editor del plan, retiro, Académico, Direcc
 Portal, reportes, permisos y otro colegio. Los términos y la variable se prueban
 en `src/payments/annual-prepayment.offer.spec.ts`.
 
+### Backend — mensualidades y descuentos (ADR-0035)
+
+`test/monthly-plans.e2e-spec.ts` cubre la emisión por curso, excepciones, beca
+completa, emisiones simultáneas, edición de un solo mes, catálogo de descuentos,
+permisos y otro colegio. Comprueba que la ficha, el Portal y Dirección reciban el
+mismo descuento y que la promoción reemplace y reponga las mensualidades. Las
+reglas de cada cargo se prueban en `src/charges/charge-pricing.spec.ts`.
+
 ### Backend — cobro de matrícula (ADR-0033)
 
 `test/enrollment-fee-payments.e2e-spec.ts` cubre el cobro de matrícula: montos,

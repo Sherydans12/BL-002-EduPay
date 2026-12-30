@@ -3,6 +3,7 @@ import {
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
+import { requireAcademicYear } from '../academic-years/academic-years.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatePaymentConceptDto } from './dto/create-payment-concept.dto';
 import { UpdatePaymentConceptDto } from './dto/update-payment-concept.dto';
@@ -28,12 +29,21 @@ export class PaymentConceptsService {
     }
   }
 
-  async findAll() {
+  /** Totals of one academic year, or of every year without it. */
+  async findAll(academicYearId?: number) {
+    const year =
+      academicYearId === undefined
+        ? undefined
+        : await requireAcademicYear(this.prisma, academicYearId);
     const concepts = await this.prisma.paymentConcept.findMany({
       where: { deletedAt: null },
       include: {
         charges: {
-          where: { deletedAt: null, status: { not: 'CANCELLED' } },
+          where: {
+            deletedAt: null,
+            status: { not: 'CANCELLED' },
+            ...(year ? { enrollment: { academicYearId: year.id } } : {}),
+          },
           select: { amount: true, paidAmount: true },
         },
       },

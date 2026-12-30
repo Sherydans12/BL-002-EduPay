@@ -657,6 +657,12 @@ describe('Namespace ejecutivo de solo lectura (ADR-0031, e2e)', () => {
         enrollmentFeeOverdue: 1,
         pendingIntakeCount: 1,
         conflictCount: 1,
+        monthlyPlan: {
+          studentsWithPlan: 3,
+          studentsPending: 1,
+          studentsPrepaid: 0,
+          studentsWithDiscount: 0,
+        },
       });
       expect(body.items).toEqual([
         expect.objectContaining({

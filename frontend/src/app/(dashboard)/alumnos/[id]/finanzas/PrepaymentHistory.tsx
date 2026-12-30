@@ -1,7 +1,11 @@
 import { BadgePercent } from "lucide-react";
 
 import type { AnnualPrepayment } from "@/lib/api";
-import { PREPAYMENT_NAME } from "@/lib/annual-prepayment";
+import {
+  appliedPercent,
+  formatPercent,
+  PREPAYMENT_NAME,
+} from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 
 const date = (value: string) => new Date(value).toLocaleDateString("es-CL");
@@ -36,7 +40,8 @@ export function PrepaymentHistory({
                 Normal: {item.installments} mensualidades de{" "}
                 {formatCLP(item.monthlyAmount)} y matrícula de{" "}
                 {formatCLP(item.enrollmentFeeAmount)}. Descuento:{" "}
-                {formatCLP(item.discountAmount)}.{" "}
+                {formatCLP(item.discountAmount)} ({formatPercent(appliedPercent(item))}
+                ).{" "}
                 {item.enrollmentFeeCredited
                   ? `La matrícula ya estaba pagada y se descontó del total.`
                   : `La matrícula quedó sin costo.`}

@@ -1,36 +1,61 @@
-import type { PrepaymentOffer } from "@/lib/api";
-import type { PrepaymentSummary } from "@/lib/annual-prepayment";
+import type { PrepaymentOffer, PrepaymentQuote } from "@/lib/api";
+import { formatPercent, summarizeQuotes } from "@/lib/annual-prepayment";
 import { formatCLP } from "@/lib/currency-utils";
 import { FieldError } from "./fields";
+
+const listNames = (names: string[]) =>
+  new Intl.ListFormat("es", { type: "conjunction" }).format(names);
 
 /** Desglose previo a confirmar y declaración de arancel normal. */
 export function PrepaymentReview({
   offer,
-  summary,
-  names,
+  students,
   confirmed,
   error,
   disabled,
   onConfirm,
 }: {
   offer: PrepaymentOffer;
-  summary: PrepaymentSummary;
-  names: string[];
+  students: Array<{ name: string; quote: PrepaymentQuote }>;
   confirmed: boolean;
   error?: string;
   disabled: boolean;
   onConfirm: (confirmed: boolean) => void;
 }) {
-  const several = summary.students > 1;
+  const summary = summarizeQuotes(students.map(({ quote }) => quote));
+  const several = students.length > 1;
+  const special = students.filter(
+    ({ quote }) => quote.discountPercent !== offer.discountPercent,
+  );
+  const regular = students.filter((student) => !special.includes(student));
+  // El hermano con descuento especial puede no tener la mensualidad normal.
+  const statements = [
+    regular.length > 0 &&
+      `${listNames(regular.map(({ name }) => name))} ${regular.length > 1 ? "pagan" : "paga"} la mensualidad normal de ${formatCLP(offer.monthlyAmount)}`,
+    special.length > 0 &&
+      `el colegio autorizó un descuento de ${listNames(
+        special.map(
+          ({ name, quote }) =>
+            `${formatPercent(quote.discountPercent)} para ${name}`,
+        ),
+      )}, sobre el valor normal`,
+  ].filter(Boolean);
   const lines: Array<[string, string]> = [
     [
       `Valor normal: ${several ? `${summary.students} alumnos × ` : ""}${offer.installments} mensualidades de ${formatCLP(offer.monthlyAmount)}`,
       formatCLP(summary.normalAnnual),
     ],
-    [
-      `Descuento ${offer.discountPercent}%`,
-      `−${formatCLP(summary.discount)}`,
-    ],
+    ...(special.length
+      ? students.map(({ name, quote }): [string, string] => [
+          `Descuento ${formatPercent(quote.discountPercent)} · ${name}`,
+          `−${formatCLP(quote.discountAmount)}`,
+        ])
+      : [
+          [
+            `Descuento ${formatPercent(offer.discountPercent)}`,
+            `−${formatCLP(summary.discount)}`,
+          ] satisfies [string, string],
+        ]),
   ];
   if (summary.waivedFees)
     lines.push([
@@ -83,10 +108,8 @@ export function PrepaymentReview({
             className="mt-0.5 size-6 shrink-0 cursor-pointer accent-[var(--color-primary)]"
           />
           <span>
-            Confirmo que {names.join(" y ")}{" "}
-            {several ? "pagan" : "paga"} la mensualidad normal de{" "}
-            {formatCLP(offer.monthlyAmount)}. La promoción no aplica a
-            funcionarios, segundo hijo ni becados.
+            Confirmo que {statements.join(" y que ")}. La promoción no aplica a
+            funcionarios ni becados.
           </span>
         </label>
         <FieldError id="prepayment-confirmation-error">{error}</FieldError>
